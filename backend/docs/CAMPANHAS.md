@@ -46,6 +46,7 @@ leading `?`; stored on `link_data.url_tags`), `dsa { beneficiary, payor }`
 each ad set and omits it from the campaign. The default remains CBO: `budget` on the campaign.
 `structureOnly: true` creates only the campaign and ad sets (all PAUSED), without images, creatives or ads.
 Use it when the Page is not yet available. ABO also sends `is_adset_budget_sharing_enabled: false`.
+`conversionEvent` (optional) is the pixel `custom_event_type` for `cadastros`/`vendas` (e.g. `COMPLETE_REGISTRATION`). The default remains `LEAD` for cadastros and `PURCHASE` for vendas.
 
 Optional, for several ad sets and ads in one campaign:
 

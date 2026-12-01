@@ -17,6 +17,12 @@ const META_OBJECTIVES = {
 const META_CTAS = ['LEARN_MORE', 'SHOP_NOW', 'SIGN_UP', 'CONTACT_US', 'BOOK_TRAVEL', 'GET_QUOTE', 'SUBSCRIBE', 'ORDER_NOW', 'WHATSAPP_MESSAGE', 'APPLY_NOW', 'DOWNLOAD'];
 const META_POSITIONS = ['facebook_feed', 'facebook_stories', 'facebook_reels', 'instagram_feed', 'instagram_stories', 'instagram_reels', 'instagram_explore'];
 const SPECIAL_CATEGORIES = ['NONE', 'HOUSING', 'EMPLOYMENT', 'FINANCIAL_PRODUCTS_SERVICES'];
+// Eventos do pixel que o conjunto pode otimizar (custom_event_type da Meta).
+const META_CONVERSION_EVENTS = [
+  'LEAD', 'COMPLETE_REGISTRATION', 'PURCHASE', 'ADD_TO_CART', 'INITIATE_CHECKOUT',
+  'CONTACT', 'SUBSCRIBE', 'VIEW_CONTENT', 'SEARCH', 'ADD_PAYMENT_INFO',
+  'START_TRIAL', 'COMPLETE_TUTORIAL', 'SCHEDULE', 'SUBMIT_APPLICATION',
+];
 const GOOGLE_BIDDING = ['maximize_clicks', 'maximize_conversions', 'manual_cpc'];
 const MATCH_TYPES = ['BROAD', 'PHRASE', 'EXACT'];
 const LANGUAGES = { pt: 1014, en: 1000, es: 1003, it: 1004, fr: 1002, de: 1001 };
@@ -192,6 +198,9 @@ function sanitizeMeta(input = {}) {
     urlTags: str(String(input.urlTags ?? '').replace(/^\?/, ''), 2000),
   };
   if (input.budgetMode === 'abo') out.budgetMode = 'abo';
+  const evRaw = str(String(input.conversionEvent ?? input.customEventType ?? ''), 40);
+  const ev = evRaw.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase().replace(/[\s-]+/g, '_').replace(/[^A-Z_]/g, '');
+  if (META_CONVERSION_EVENTS.includes(ev)) out.conversionEvent = ev;
   // Só campanha e conjuntos, sem criativo/anúncio (ex.: página ainda não atribuída).
   if (input.structureOnly === true) out.structureOnly = true;
   const enh = readEnhancements(input);
@@ -447,6 +456,6 @@ function validate(platform, spec, ctx) { return platform === 'google' ? validate
 module.exports = {
   sanitize, validate, sanitizeMeta, sanitizeGoogle, validateMeta, validateGoogle, todaySP,
   usesAdSets, isAbo, isStructureOnly, audienceNeedsDsa, expandMetaPlan, collectAssetIds, describeMissingAssets,
-  META_OBJECTIVES, META_CTAS, META_POSITIONS, SPECIAL_CATEGORIES, GOOGLE_COUNTRIES, LANGUAGES, EU,
+  META_OBJECTIVES, META_CTAS, META_POSITIONS, META_CONVERSION_EVENTS, SPECIAL_CATEGORIES, GOOGLE_COUNTRIES, LANGUAGES, EU,
   MAX_AD_SETS, MAX_ADS_PER_SET,
 };

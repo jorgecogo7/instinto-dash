@@ -237,6 +237,35 @@ router.post('/:id/connect-google', async (req, res) => {
 });
 
 
+
+// GET /api/accounts/:id/meta/pixels — pixels/conjuntos de dados da conta e eventos recentes.
+router.get('/:id/meta/pixels', async (req, res) => {
+  try {
+    const account = (await accountsStore.getAll()).find((a) => a.id === req.params.id);
+    if (!account) return res.status(404).json({ error: 'Cliente não encontrado.' });
+    const adAccountId = (account.meta || {}).adAccountId;
+    if (!adAccountId) return res.status(400).json({ error: 'Este cliente não tem conta de anúncios da Meta cadastrada.' });
+    res.json(await metaService.listPixelsForAdAccount(adAccountId));
+  } catch (err) {
+    console.error(err);
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+// GET /api/accounts/:id/meta/campaigns/:campaignId/review — lê campanha/conjuntos/anúncios na Meta.
+router.get('/:id/meta/campaigns/:campaignId/review', async (req, res) => {
+  try {
+    const account = (await accountsStore.getAll()).find((a) => a.id === req.params.id);
+    if (!account) return res.status(404).json({ error: 'Cliente não encontrado.' });
+    const adAccountId = (account.meta || {}).adAccountId;
+    if (!adAccountId) return res.status(400).json({ error: 'Este cliente não tem conta de anúncios da Meta cadastrada.' });
+    res.json(await metaService.getCampaignReview(adAccountId, req.params.campaignId));
+  } catch (err) {
+    console.error(err);
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
 // GET /api/accounts/:id/meta/pages — páginas que o usuário do sistema vê
 // nesta conta de anúncios e no Business Manager dela (nome e ID).
 router.get('/:id/meta/pages', async (req, res) => {

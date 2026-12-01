@@ -583,3 +583,64 @@ test('structureOnly publica só campanha e conjuntos pausados, sem imagem nem an
     if (r.params && Object.prototype.hasOwnProperty.call(r.params, 'status')) assert.strictEqual(r.params.status, 'PAUSED');
   }
 });
+
+
+test('cadastro com CompleteRegistration manda o evento no conjunto e não LEAD', async () => {
+  const cleaned = spec.sanitizeMeta({
+    objective: 'cadastros',
+    conversionEvent: 'CompleteRegistration',
+    pixelId: '1122334455667788',
+    budgetMode: 'abo',
+    structureOnly: true,
+    startDate: spec.todaySP(),
+    creativeEnhancements: 'opt_out',
+    dsa: { beneficiary: 'Mintply', payor: 'Mintply' },
+    audience: { countries: ['US'], ageMin: 25, ageMax: 55, advantage: false },
+    placements: { mode: 'manual', positions: ['facebook_feed', 'facebook_stories', 'facebook_reels'] },
+    creative: { cta: 'SIGN_UP', link: 'https://mintply.com/?launchTier=200000' },
+    adSets: [{
+      name: 'Conjunto Europa',
+      budget: 200,
+      audience: { countries: ['US', 'QA'], countryGroups: ['europe'], ageMin: 25, ageMax: 55, advantage: false },
+      ads: [],
+    }],
+  });
+  assert.strictEqual(cleaned.objective, 'cadastros');
+  assert.strictEqual(cleaned.conversionEvent, 'COMPLETE_REGISTRATION');
+  assert.strictEqual(cleaned.pixelId, '1122334455667788');
+  assert.deepStrictEqual(spec.validateMeta(cleaned, { account: { meta: { adAccountId: 'act_123' } } }), []);
+
+  const draft = { id: 'cad1', platform: 'meta', name: '[ID] [CADASTRO] [MINTPLY]', spec: cleaned, currency: 'BRL' };
+  const result = await publisher.publish(draft, { meta: { adAccountId: 'act_123' } }, { images: {} });
+  const campaign = result.requests.find((r) => r.label === 'Campanha').params;
+  const adset = result.requests.find((r) => String(r.label).startsWith('Conjunto:')).params;
+  assert.strictEqual(campaign.objective, 'OUTCOME_LEADS');
+  assert.strictEqual(campaign.status, 'PAUSED');
+  assert.strictEqual(campaign.is_adset_budget_sharing_enabled, false);
+  assert.strictEqual(campaign.daily_budget, undefined);
+  assert.strictEqual(adset.optimization_goal, 'OFFSITE_CONVERSIONS');
+  assert.strictEqual(adset.destination_type, 'WEBSITE');
+  assert.deepStrictEqual(adset.promoted_object, { pixel_id: '1122334455667788', custom_event_type: 'COMPLETE_REGISTRATION' });
+  assert.strictEqual(adset.targeting.age_min, 25);
+  assert.strictEqual(adset.targeting.age_max, 55);
+  assert.strictEqual(adset.targeting.targeting_automation.advantage_audience, 0);
+  assert.deepStrictEqual(adset.targeting.publisher_platforms, ['facebook']);
+  assert.ok(!result.requests.some((r) => String(r.label).startsWith('Anúncio') || String(r.label).startsWith('Criativo')));
+});
+
+test('cadastro sem conversionEvent continua no evento LEAD', async () => {
+  const cleaned = spec.sanitizeMeta({
+    objective: 'cadastros',
+    pixelId: '998877',
+    budget: 50,
+    startDate: spec.todaySP(),
+    audience: { countries: ['BR'], advantage: false },
+    placements: { mode: 'manual', positions: ['facebook_feed'] },
+    creative: { assetId: 'a1', primaryText: 'Oi', headline: 'Título', cta: 'SIGN_UP', link: 'https://exemplo.com' },
+  });
+  assert.strictEqual(cleaned.conversionEvent, undefined);
+  const draft = { id: 'cad2', platform: 'meta', name: 'Legado leads', spec: cleaned, currency: 'BRL' };
+  const result = await publisher.publish(draft, { meta: { adAccountId: 'act_123', pageId: '999' } }, { images: imagesFor(['a1']) });
+  const adset = result.requests.find((r) => r.label === 'Conjunto de anúncios' || String(r.label).startsWith('Conjunto')).params;
+  assert.deepStrictEqual(adset.promoted_object, { pixel_id: '998877', custom_event_type: 'LEAD' });
+});
