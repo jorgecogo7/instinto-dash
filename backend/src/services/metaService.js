@@ -10,6 +10,7 @@ const { CREATIVE_FIELDS, CREATIVE_PLAYBACK_FIELDS, pickCreativeMedia, clientCrea
 
 // META_GRAPH_BASE existe só pra testes locais (servidor falso da Graph API).
 // Em produção fica vazio e usa o endereço oficial da Meta.
+const ptBr = require('../lib/ptBr');
 const GRAPH_BASE = process.env.META_GRAPH_BASE || `https://graph.facebook.com/${config.meta.apiVersion}`;
 
 const REQUEST_TIMEOUT_MS = 20000;
@@ -75,12 +76,15 @@ function friendlyError(err) {
   if ([4, 17, 32, 613, 80000, 80004].includes(code)) {
     return 'A Meta limitou as consultas por excesso de requisições. Tente de novo em alguns minutos.';
   }
-  return err.message;
+  // Qualquer outro erro: nunca devolve o texto cru em inglês para a tela.
+  return ptBr.metaErrorPt(err);
 }
 
 async function graphGet(path, params = {}) {
   const url = new URL(path.startsWith('http') ? path : `${GRAPH_BASE}/${path}`);
   Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+  // Mensagens de erro da Meta (error_user_msg) em português.
+  if (!url.searchParams.has('locale')) url.searchParams.set('locale', 'pt_BR');
   // O token vai no cabeçalho, nunca na URL — URL costuma parar em logs.
   const res = await fetch(url, {
     headers: { Authorization: `Bearer ${config.meta.systemUserToken}` },
@@ -98,6 +102,9 @@ async function graphGet(path, params = {}) {
     const e = json.error || {};
     const err = new Error(e.message || `Erro ${res.status} na Graph API.`);
     err.code = e.code;
+    err.raw = e.message || '';
+    err.error_user_title = e.error_user_title;
+    err.error_user_msg = e.error_user_msg;
     const fe = new Error(friendlyError(err));
     fe.code = e.code; fe.raw = e.message || '';
     throw fe;
@@ -717,7 +724,7 @@ async function resolveInstagram({ pageId, igBusinessId } = {}) {
       return `A Meta não encontrou ${obj} com esse ID, ou ela ainda não foi atribuída ao usuário do sistema. Confira o ID. ${assign}`;
     }
     if ([4, 17, 32, 613, 80000, 80004].includes(e.code)) return e.message;
-    return raw || e.message;
+    return ptBr.metaErrorPt({ code: e.code, raw });
   };
 
   if (igBusinessId) {

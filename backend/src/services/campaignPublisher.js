@@ -16,6 +16,7 @@ const metaService = require('./metaService');
 const googleService = require('./googleService');
 const spec = require('../lib/campaignSpec');
 
+const ptBr = require('../lib/ptBr');
 const META_BASE = `https://graph.facebook.com/${config.campaigns.metaApiVersion}`;
 const GOOGLE_API = 'v25';
 const TIMEOUT_MS = 30000;
@@ -367,6 +368,8 @@ async function metaRequest(method, path, params = {}) {
   const url = new URL(`${META_BASE}/${path}`);
   const opts = { method, headers: { Authorization: `Bearer ${config.meta.systemUserToken}` }, signal: AbortSignal.timeout(TIMEOUT_MS) };
   const flat = Object.fromEntries(Object.entries(params).map(([k, v]) => [k, typeof v === 'object' ? JSON.stringify(v) : String(v)]));
+  // Mensagens de erro da Meta em português.
+  if (!flat.locale) flat.locale = 'pt_BR';
   if (method === 'GET') Object.entries(flat).forEach(([k, v]) => url.searchParams.set(k, v));
   else { opts.body = new URLSearchParams(flat); }
   const res = await fetch(url, opts);
@@ -375,7 +378,9 @@ async function metaRequest(method, path, params = {}) {
   if (!res.ok || json.error) {
     const e = json.error || {};
     // error_user_msg costuma explicar o problema do jeito que o Gerenciador mostraria.
-    const msg = [e.error_user_title, e.error_user_msg].filter(Boolean).join(': ') || e.message || `Erro ${res.status} na Meta.`;
+    const user = [e.error_user_title, e.error_user_msg].filter(Boolean).join(': ');
+    const msg = ptBr.metaErrorPt({ ...e, raw: e.message || '' }) || user || `Erro ${res.status} na Meta.`;
+    if (e.message) console.warn('Meta (campanhas):', e.code, String(e.message).slice(0, 300));
     let hint = '';
     if (e.code === 190) hint = ' (token inválido ou expirado)';
     else if ([10, 200, 294].includes(e.code)) hint = ' (o token não tem permissão de criar anúncios: falta ads_management ou acesso de gerenciar campanhas nessa conta)';

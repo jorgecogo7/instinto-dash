@@ -145,7 +145,13 @@ app.get('/api/health', (req, res) => {
   });
 });
 
+// Rota que não existe: resposta em português (o padrão do Express é "Cannot GET ...").
+app.use('/api', (req, res) => res.status(404).json({ error: 'Endereço não encontrado no Sistema.' }));
+
 app.use((err, req, res, next) => {
+  // Erros do leitor de JSON do Express vêm em inglês; devolve em português.
+  if (err && err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Os dados enviados não estão em um formato válido.' });
+  if (err && err.type === 'entity.too.large') return res.status(413).json({ error: 'O arquivo ou os dados enviados são grandes demais.' });
   console.error(err);
   res.status(500).json({ error: 'Erro interno. Tente novamente em instantes.' });
 });

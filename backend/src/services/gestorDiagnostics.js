@@ -264,8 +264,8 @@ function metaSignals(d) {
 // O friendlyError da Meta fala de conta de anúncios; para formulário o motivo
 // costuma ser outro (acesso à Página dona do formulário).
 const formErrMsg = (e) => {
-  const raw = String((e && (e.raw || e.message)) || 'erro desconhecido');
-  return `Não foi possível ler o formulário: o usuário do sistema precisa de acesso à Página dona do formulário (tarefa de leads/anúncios). Detalhe da Meta: ${raw}`.slice(0, 400);
+  const detail = require('../lib/ptBr').metaErrorPt({ code: e && e.code, raw: (e && (e.raw || e.message)) || '' });
+  return `Não foi possível ler o formulário: o usuário do sistema precisa de acesso à Página dona do formulário (tarefa de leads/anúncios). Detalhe da Meta: ${detail}`.slice(0, 400);
 };
 
 const MAX_POST_LOOKUPS = 20;

@@ -4217,10 +4217,22 @@
     const nativeFetch = window.fetch.bind(window);
     const RETRY_METHODS = ['GET', 'HEAD', 'PUT', 'PATCH', 'DELETE'];
     const wait = ms => new Promise(r => setTimeout(r, ms));
+    // Erro de rede do navegador vem em inglês ("Failed to fetch", "Load failed",
+    // "NetworkError..."): troca por uma frase em português.
+    const ptNetError = (err) => {
+      if (!err || err.name === 'AbortError') return err;
+      if (err instanceof TypeError || /failed to fetch|load failed|networkerror|network request failed/i.test(err.message || '')) {
+        const e = new Error('Sem conexão com o servidor do Sistema agora. Confira a internet e tente de novo em instantes.');
+        e.cause = err;
+        return e;
+      }
+      return err;
+    };
     window.fetch = async function(input, init){
       const url = typeof input === 'string' ? input : (input && input.url) || '';
       const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
-      if (!url.startsWith(API_BASE_URL) || !RETRY_METHODS.includes(method)) return nativeFetch(input, init);
+      if (!url.startsWith(API_BASE_URL)) return nativeFetch(input, init);
+      if (!RETRY_METHODS.includes(method)) { try { return await nativeFetch(input, init); } catch (err) { throw ptNetError(err); } }
       const delays = [700, 1500, 3000];
       for (let i = 0; ; i++) {
         try {
@@ -4229,9 +4241,19 @@
           return res;
         } catch (err) {
           if (err && err.name === 'AbortError') throw err;
-          if (i >= delays.length) throw err;
+          if (i >= delays.length) throw ptNetError(err);
           await wait(delays[i]);
         }
+      }
+    };
+  }
+  {
+    const nativeJson = Response.prototype.json;
+    Response.prototype.json = async function(){
+      try { return await nativeJson.call(this); }
+      catch (err) {
+        if (err instanceof SyntaxError) throw new Error(`O servidor respondeu algo inesperado (erro ${this.status}). Tente de novo em instantes.`);
+        throw err;
       }
     };
   }
@@ -4455,7 +4477,7 @@
       const res = await fetch(`${API_BASE_URL}/api/accounts/${encodeURIComponent(id)}/integration-health${refresh ? '?refresh=1' : ''}`, { headers: authHeaders() });
       if (res.status === 401) { logout(); return; }
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(data.error || `Erro ${res.status} no servidor`);
       if (seq !== IH.clientSeq || id !== currentClientId) return;
       list.dataset.id = id;
       const items = [...data.items].sort((a, b) => ({ error:0, missing:0, warn:1, optional:2, ok:3 }[a.state] - { error:0, missing:0, warn:1, optional:2, ok:3 }[b.state]));
@@ -4479,7 +4501,7 @@
       const res = await fetch(`${API_BASE_URL}/api/accounts/integration-health${refresh ? '?refresh=1' : ''}`, { headers: authHeaders() });
       if (res.status === 401) { logout(); return; }
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(data.error || `Erro ${res.status} no servidor`);
       IH.all = data;
     } catch (e) { IH.allErr = e.message; }
     IH.loadingAll = false;
@@ -4590,7 +4612,7 @@
     if (res.status === 204) return null;
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const err = new Error(data.error || `HTTP ${res.status}`);
+      const err = new Error(data.error || `Erro ${res.status} no servidor`);
       err.code = data.code || '';
       throw err;
     }
@@ -5083,7 +5105,7 @@
       const res = await fetch(`${API_BASE_URL}/api/forms/sheets/status${check ? '?check=1' : ''}`, { headers: authHeaders() });
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) { logout(); return; }
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(data.error || `Erro ${res.status} no servidor`);
       sheetsCardStatus = data;
     } catch (e) {
       sheetsCardStatus = { ready: false, mode: 'real', loadError: e.message };
@@ -5105,7 +5127,7 @@
     try {
       const res = await fetch(`${API_BASE_URL}/api/forms/sheets/oauth/start`, { method:'POST', headers:{ ...authHeaders(), 'Content-Type':'application/json' }, body:'{}' });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(data.error || `Erro ${res.status} no servidor`);
       const who = escapeHtml((data && sheetsAgencyEmail()) || 'jorgelcogo@gmail.com');
       document.getElementById('sheetsAuthBody').innerHTML = `${data.mock ? '<b>Modo de teste:</b> abre uma página de simulação, sem ir ao Google.<br><br>' : ''}Você vai para o Google em outra aba. Entre com a conta <b>${who}</b> e aceite o acesso a Planilhas e aos arquivos criados pelo sistema.<br><br>No final aparece um token <b>uma única vez</b>. Copie e cole no hPanel na variável <b>GOOGLE_SHEETS_REFRESH_TOKEN</b>, depois reinicie o app. Não troque o token do Tag Manager. O link vale 10 minutos.`;
       document.getElementById('sheetsAuthExtra').innerHTML = `<a class="btn-add" href="${escapeAttr(data.url)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;text-decoration:none;margin-top:12px;">Continuar no Google</a>`;
@@ -5442,7 +5464,7 @@
   async function fmDownloadCsv(){
     try {
       const res = await fetch(`${API_BASE_URL}/api/${CLIENT_MODE ? 'client/forms' : 'forms'}/${fmCurrent.id}/responses?format=csv`, { headers: authHeaders() });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(`Erro ${res.status} no servidor`);
       const blob = await res.blob();
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob); a.download = `respostas-${fmCurrent.slug}.csv`;
@@ -5487,7 +5509,7 @@
     if (res.status === 401) { logout(); throw new Error('Sessão expirada.'); }
     if (res.status === 204) return null;
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!res.ok) throw new Error(data.error || `Erro ${res.status} no servidor`);
     return data;
   }
 
@@ -7007,7 +7029,7 @@
     const res = await fetch(url, { headers: authHeaders() });
     if (res.status === 401) { logout(); throw new Error('sessão expirada'); }
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!res.ok) throw new Error(data.error || `Erro ${res.status} no servidor`);
     return data;
   }
 
@@ -7391,10 +7413,13 @@
   function mapMetaApiToViewShape(apiCampaigns){
     const objectiveLabels = { CONVERSIONS:'Conversões', REACH:'Alcance', TRAFFIC:'Tráfego', AWARENESS:'Reconhecimento',
       OUTCOME_SALES:'Vendas', OUTCOME_LEADS:'Cadastros', OUTCOME_ENGAGEMENT:'Engajamento / Mensagens', OUTCOME_TRAFFIC:'Tráfego',
-      OUTCOME_AWARENESS:'Reconhecimento', OUTCOME_APP_PROMOTION:'App' };
+      OUTCOME_AWARENESS:'Reconhecimento', OUTCOME_APP_PROMOTION:'App', LINK_CLICKS:'Tráfego', MESSAGES:'Mensagens',
+      LEAD_GENERATION:'Cadastros', POST_ENGAGEMENT:'Engajamento', PAGE_LIKES:'Curtidas na Página', VIDEO_VIEWS:'Visualizações de vídeo',
+      BRAND_AWARENESS:'Reconhecimento', PRODUCT_CATALOG_SALES:'Vendas do catálogo', STORE_VISITS:'Visitas à loja', APP_INSTALLS:'Instalações do app',
+      EVENT_RESPONSES:'Respostas a evento', OFFER_CLAIMS:'Ofertas' };
     return apiCampaigns.map(c => ({
       name: c.name,
-      objective: objectiveLabels[c.objective] || c.objective || 'Conversões',
+      objective: objectiveLabels[c.objective] || (c.objective ? 'Outro objetivo' : 'Conversões'),
       status: c.status === 'ACTIVE' ? 'on' : 'paused',
       spend: brl(c.insights?.spend || 0),
       ctr: pct1(c.insights?.ctr),
@@ -9511,7 +9536,8 @@
     if (!MG.log) return '<div class="fm-help">Carregando…</div>';
     if (MG.log.error) return `<div class="cp-problems cp-err">${escapeHtml(MG.log.error)}</div>`;
     if (!MG.log.length) return '<div class="fm-help">Nenhuma alteração feita pelo sistema ainda.</div>';
-    const st = (v) => mgOn(v) ? 'ativo' : v === 'PAUSED' ? 'pausado' : String(v || '-').toLowerCase();
+    const ST_PT = { ARCHIVED:'arquivado', DELETED:'excluído', REMOVED:'removido', WITH_ISSUES:'com problemas', DISAPPROVED:'reprovado', IN_PROCESS:'em processamento', PENDING_REVIEW:'em análise', CAMPAIGN_PAUSED:'campanha pausada', ADSET_PAUSED:'conjunto pausado' };
+    const st = (v) => mgOn(v) ? 'ativo' : v === 'PAUSED' ? 'pausado' : (ST_PT[v] || (v ? 'outro status' : '-'));
     return `<div class="mg-log">${MG.log.map(l => `<div>${cpWhen(l.at)} · <b>${escapeHtml(l.by)}</b> ${l.result === 'falhou' ? `tentou ${l.requested === 'ACTIVE' ? 'ativar' : 'pausar'}` : l.result === 'sem mudança' ? `pediu para ${l.requested === 'ACTIVE' ? 'ativar' : 'pausar'}` : l.requested === 'ACTIVE' ? 'ativou' : 'pausou'} ${escapeHtml(MG_LEVEL[l.platform]?.[l.level]?.[0] || l.level)} <b>${escapeHtml(l.name || l.itemId)}</b> (${l.platform === 'meta' ? 'Meta' : 'Google'})${l.result === 'falhou' ? `: falhou, ${escapeHtml(l.error || '')}` : l.result === 'sem mudança' ? `: já estava ${st(l.newStatus)}${l.mock ? ', teste' : ''}` : `: ${st(l.oldStatus)} para ${st(l.newStatus)}${l.mock ? ', teste' : ''}`}</div>`).join('')}</div>`;
   }
 
@@ -14680,7 +14706,7 @@
     const res = await fetch(`${API_BASE_URL}${path}`, { ...(opts || {}), headers: { ...authHeaders(), ...(opts && opts.body ? { 'Content-Type': 'application/json' } : {}) } });
     if (res.status === 401) { logout(); throw new Error('Sessão expirada.'); }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!res.ok) throw new Error(data.error || `Erro ${res.status} no servidor`);
     return data;
   }
 

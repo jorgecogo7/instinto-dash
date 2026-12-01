@@ -120,6 +120,18 @@
   var bar = document.getElementById('progressBar');
   var nav = document.getElementById('nav');
 
+  // Erros do navegador vêm em inglês ("Failed to fetch", JSON inválido): mostra em português.
+
+  function ptErr(err){
+
+    var msg = (err && err.message) || '';
+
+    if ((err && (err.name === 'TypeError' || err.name === 'SyntaxError')) || /failed to fetch|load failed|networkerror|unexpected token|json/i.test(msg)) return 'Sem conexão no momento. Confira sua internet e tente de novo.';
+
+    return msg || 'Algo deu errado. Tente de novo.';
+
+  }
+
   function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
 
   /* ---------------- Rastreamento (Pixel da Meta, GA4, GTM) ---------------- */
@@ -425,7 +437,7 @@
       .then(done)
       .catch(function(err){
         submitting = false;
-        var el = show('<div class="q-title">Não foi possível enviar</div><div class="q-desc">' + esc(err.message) + '</div><div class="actions"><button type="button" class="btn" id="retry">Tentar de novo</button></div>');
+        var el = show('<div class="q-title">Não foi possível enviar</div><div class="q-desc">' + esc(ptErr(err)) + '</div><div class="actions"><button type="button" class="btn" id="retry">Tentar de novo</button></div>');
         el.querySelector('#retry').onclick = submit;
       });
   }
@@ -513,7 +525,7 @@
   fetch(API + '/api/public/forms/' + encodeURIComponent(slug))
     .then(function(r){ return r.json().then(function(j){ if (!r.ok) throw new Error(j.error || 'Formulário indisponível'); return j; }); })
     .then(start)
-    .catch(function(err){ stage.innerHTML = '<div class="screen active"><div class="card center-msg">' + esc(err.message) + '</div></div>'; });
+    .catch(function(err){ stage.innerHTML = '<div class="screen active"><div class="card center-msg">' + esc(ptErr(err)) + '</div></div>'; });
 })();
 </script>
 </body>
