@@ -569,6 +569,17 @@
   .client-search::placeholder{ color: var(--text-dim); }
   .client-search:focus{ outline:none; border-color: rgba(255,176,32,0.5); }
   .clients-count{ font-size:12.5px; color:var(--text-dim); }
+  .clients-status-tabs{ display:flex; gap:6px; margin:0 0 14px; flex-wrap:wrap; }
+  .clients-status-tabs .tab-count{
+    display:inline-block; min-width:1.2em; margin-left:6px;
+    font-size:10.5px; font-weight:700; opacity:0.8;
+  }
+  .clients-empty{
+    grid-column:1 / -1;
+    padding:28px 16px; text-align:center;
+    font-size:13px; color:var(--text-dim);
+  }
+  .client-card-foot .btn-reactivate{ margin-left:auto; }
   .btn-add{
     display:flex; align-items:center; gap:6px; font-size:12.5px; font-weight:700;
     background: linear-gradient(90deg, var(--flame), var(--amber)); color:#1a0e05;
@@ -2906,6 +2917,13 @@
 
       <div id="contractsAlertBanner" class="contract-alert-banner" style="display:none;"></div>
 
+      <div class="g-tabs clients-status-tabs" id="clientsStatusTabs" role="tablist">
+        <button type="button" class="g-tab active" data-status-filter="ativos" onclick="setClientsStatusFilter('ativos')">Ativos <span class="tab-count" id="countFilterAtivos">0</span></button>
+        <button type="button" class="g-tab" data-status-filter="pausados" onclick="setClientsStatusFilter('pausados')">Pausados <span class="tab-count" id="countFilterPausados">0</span></button>
+        <button type="button" class="g-tab" data-status-filter="desativados" onclick="setClientsStatusFilter('desativados')">Desativados <span class="tab-count" id="countFilterDesativados">0</span></button>
+        <button type="button" class="g-tab" data-status-filter="todos" onclick="setClientsStatusFilter('todos')">Todos <span class="tab-count" id="countFilterTodos">0</span></button>
+      </div>
+
       <div class="clients-toolbar">
         <input type="text" id="clientSearch" class="client-search" placeholder="Buscar por nome ou nicho..." oninput="renderClientsMgmt()">
         <span class="clients-count" id="clientsCount"></span>
@@ -2950,12 +2968,7 @@
         </table>
       </div>
 
-      <div class="inactive-toggle" onclick="toggleInactiveClients()">
-        <span id="inactiveToggleLabel">Clientes inativos (0)</span> <span id="inactiveToggleArrow">▾</span>
-      </div>
-      <div class="inactive-list" id="inactiveClientsList" style="display:none;"></div>
-
-      <div class="footnote">Esta tabela é só de organização interna da equipe: não aparece para os clientes nem entra nos relatórios em PDF. Os cards no topo e a lista somam só a aba selecionada (Instinto Digital ou Trafegar Media); a linha "Total" da tabela reflete a busca ativa, se houver. "+ Novo cliente" já salva de verdade no backend (arquivo <code>accounts.json</code>): sobrevive a reiniciar o servidor.</div>
+      <div class="footnote">Esta tabela é só de organização interna da equipe: não aparece para os clientes nem entra nos relatórios em PDF. Os cards no topo (Clientes ativos, Em onboarding, Receita mensal e Invest. diário) somam a aba da agência e não mudam com o filtro de status: receita e investimento incluem ativos, onboarding e pausados; desativados ficam de fora. Por padrão a lista mostra só ativos e em onboarding. As abas Ativos, Pausados, Desativados e Todos, junto com a busca, definem o que aparece nos cards, na tabela, no Total e no texto de quantidade de clientes. "+ Novo cliente" já salva de verdade no backend (arquivo <code>accounts.json</code>): sobrevive a reiniciar o servidor.</div>
     </section>
 
     <!-- ================= CAPTAÇÃO & CRM ================= -->
@@ -8243,6 +8256,7 @@
         <div class="client-card-foot">
           ${statusChip(c.status)}
           <div class="owner-dot" title="Responsável">${escapeHtml(c.owner)}</div>
+          ${c.status === 'inativo' ? `<button type="button" class="btn-reactivate" onclick="event.stopPropagation(); reactivateClient('${c.id}')">Reativar</button>` : ''}
         </div>
       </div>`;
   }
@@ -8256,14 +8270,42 @@
     document.querySelectorAll('#clientsViewToggle .view-toggle-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
   }
 
+  const CLIENTS_STATUS_FILTERS = {
+    ativos: { label: 'ativos', match: s => s === 'ativo' || s === 'onboarding' },
+    pausados: { label: 'pausados', match: s => s === 'pausado' },
+    desativados: { label: 'desativados', match: s => s === 'inativo' },
+    todos: { label: 'cadastrados', match: () => true },
+  };
+  let CLIENTS_STATUS_FILTER = 'ativos';
+
+  function setClientsStatusFilter(filter){
+    CLIENTS_STATUS_FILTER = CLIENTS_STATUS_FILTERS[filter] ? filter : 'ativos';
+    document.querySelectorAll('#clientsStatusTabs .g-tab').forEach(t => {
+      t.classList.toggle('active', t.dataset.statusFilter === CLIENTS_STATUS_FILTER);
+    });
+    renderClientsMgmt();
+  }
+
   function renderClientsMgmt(){
     const query = (document.getElementById('clientSearch')?.value || '').trim().toLowerCase();
     const agencyClients = clientsMgmt.filter(c => clientAgency(c) === CLIENTS_AGENCY);
-    const activeClients = agencyClients.filter(c => c.status !== 'inativo');
-    const inactiveClients = agencyClients.filter(c => c.status === 'inativo');
-    const filtered = activeClients.filter(c =>
+    const statusDef = CLIENTS_STATUS_FILTERS[CLIENTS_STATUS_FILTER] || CLIENTS_STATUS_FILTERS.ativos;
+    const statusPool = agencyClients.filter(c => statusDef.match(c.status));
+    const filtered = statusPool.filter(c =>
       c.name.toLowerCase().includes(query) || c.niche.toLowerCase().includes(query)
     );
+    const kpiBase = agencyClients.filter(c => c.status !== 'inativo');
+    const countAtivos = agencyClients.filter(c => c.status === 'ativo' || c.status === 'onboarding').length;
+    const countPausados = agencyClients.filter(c => c.status === 'pausado').length;
+    const countDesativados = agencyClients.filter(c => c.status === 'inativo').length;
+    const setCount = (id, n) => { const el = document.getElementById(id); if (el) el.textContent = n; };
+    setCount('countFilterAtivos', countAtivos);
+    setCount('countFilterPausados', countPausados);
+    setCount('countFilterDesativados', countDesativados);
+    setCount('countFilterTodos', agencyClients.length);
+    document.querySelectorAll('#clientsStatusTabs .g-tab').forEach(t => {
+      t.classList.toggle('active', t.dataset.statusFilter === CLIENTS_STATUS_FILTER);
+    });
 
     const tbody = document.getElementById('clientsMgmtTable');
     tbody.innerHTML = '';
@@ -8285,45 +8327,44 @@
         <td>${driveCell}</td>
         <td>${statusChip(c.status)}</td>
         <td><div class="owner-cell"><div class="owner-dot">${escapeHtml(c.owner)}</div></div></td>
-        <td><button class="btn-deactivate" onclick="deactivateClient('${c.id}')">Desativar</button></td>`;
+        <td>${c.status === 'inativo'
+          ? `<button class="btn-reactivate" onclick="reactivateClient('${c.id}')">Reativar</button>`
+          : `<button class="btn-deactivate" onclick="deactivateClient('${c.id}')">Desativar</button>`}</td>`;
       tbody.appendChild(tr);
     });
 
     const cardsGrid = document.getElementById('clientsCardsGrid');
-    cardsGrid.innerHTML = filtered.map(clientCardHtml).join('') +
-      `<button type="button" class="client-card-add" onclick="openAddClientModal()"><span style="font-size:20px; line-height:1;">+</span> Novo cliente</button>`;
+    const showAddCard = CLIENTS_STATUS_FILTER === 'ativos' || CLIENTS_STATUS_FILTER === 'todos';
+    const emptyLabel = {
+      ativos: 'Nenhum cliente ativo ou em onboarding nesta aba.',
+      pausados: 'Nenhum cliente pausado nesta aba.',
+      desativados: 'Nenhum cliente desativado nesta aba.',
+      todos: 'Nenhum cliente nesta aba.',
+    };
+    const emptyHtml = filtered.length ? '' : `<div class="clients-empty">${emptyLabel[CLIENTS_STATUS_FILTER] || emptyLabel.todos}</div>`;
+    const addHtml = showAddCard
+      ? `<button type="button" class="client-card-add" onclick="openAddClientModal()"><span style="font-size:20px; line-height:1;">+</span> Novo cliente</button>`
+      : '';
+    cardsGrid.innerHTML = emptyHtml + filtered.map(clientCardHtml).join('') + addHtml;
 
     setClientsViewMode(localStorage.getItem('clientsViewMode') || 'cards');
 
+    const countNoun = CLIENTS_STATUS_FILTER === 'ativos' || CLIENTS_STATUS_FILTER === 'todos'
+      ? 'clientes cadastrados'
+      : `clientes ${statusDef.label}`;
     document.getElementById('clientsCount').textContent =
-      query ? `${filtered.length} de ${activeClients.length} clientes` : `${activeClients.length} clientes cadastrados`;
+      query ? `${filtered.length} de ${statusPool.length} clientes` : `${statusPool.length} ${countNoun}`;
 
     const totalContract = filtered.reduce((sum, c) => sum + c.contract, 0);
     const totalDaily = filtered.reduce((sum, c) => sum + c.daily, 0);
     document.getElementById('totalContract').textContent = `${brl(totalContract)}/mês`;
     document.getElementById('totalDaily').textContent = `${brl(totalDaily)}/dia`;
 
-    document.getElementById('sumActive').textContent = activeClients.filter(c => c.status === 'ativo').length;
-    document.getElementById('sumOnboarding').textContent = activeClients.filter(c => c.status === 'onboarding').length;
-    document.getElementById('sumContract').textContent = `${brl(activeClients.reduce((s,c)=>s+c.contract,0))}/mês`;
-    document.getElementById('sumDaily').textContent = `${brl(activeClients.reduce((s,c)=>s+c.daily,0))}/dia`;
+    document.getElementById('sumActive').textContent = agencyClients.filter(c => c.status === 'ativo').length;
+    document.getElementById('sumOnboarding').textContent = agencyClients.filter(c => c.status === 'onboarding').length;
+    document.getElementById('sumContract').textContent = `${brl(kpiBase.reduce((s,c)=>s+c.contract,0))}/mês`;
+    document.getElementById('sumDaily').textContent = `${brl(kpiBase.reduce((s,c)=>s+c.daily,0))}/dia`;
     renderPixAlerts();
-
-    document.getElementById('inactiveToggleLabel').textContent = `Clientes inativos (${inactiveClients.length})`;
-    const inactiveEl = document.getElementById('inactiveClientsList');
-    inactiveEl.innerHTML = inactiveClients.map(c => `
-      <div class="inactive-row">
-        <span>${c.name}</span>
-        <button class="btn-reactivate" onclick="reactivateClient('${c.id}')">Reativar</button>
-      </div>`).join('') || '<div class="inactive-row">Nenhum cliente inativo.</div>';
-  }
-
-  function toggleInactiveClients(){
-    const el = document.getElementById('inactiveClientsList');
-    const arrow = document.getElementById('inactiveToggleArrow');
-    const open = el.style.display !== 'none';
-    el.style.display = open ? 'none' : 'block';
-    arrow.textContent = open ? '▾' : '▴';
   }
 
   async function deactivateClient(id, name){
