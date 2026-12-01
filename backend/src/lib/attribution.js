@@ -172,6 +172,8 @@ function contactFromInstantLead(lead) {
     phone: fieldValue(lead, ['phone_number', 'phone', 'telefone', 'whatsapp', 'celular']),
     email: fieldValue(lead, ['email', 'e-mail']),
     company: fieldValue(lead, ['company_name', 'company', 'empresa']),
+    city: fieldValue(lead, ['city', 'cidade']),
+    neighborhood: fieldValue(lead, ['bairro', 'neighborhood']),
   };
 }
 
@@ -453,7 +455,7 @@ function buildAdReport({ deals, stages, from, to, spendRows, notice = null }) {
       if (!bucket.thumbnailUrl && origin.thumbnailUrl) bucket.thumbnailUrl = origin.thumbnailUrl;
     } else {
       bucket.won += 1;
-      bucket.revenue += Number(deal.value) || 0;
+      bucket.revenue += Number(deal.saleValue != null ? deal.saleValue : deal.value) || 0;
     }
   };
 
@@ -545,7 +547,7 @@ function buildAdReport({ deals, stages, from, to, spendRows, notice = null }) {
       c.stageCounts[deal.stageId] = (c.stageCounts[deal.stageId] || 0) + 1;
     } else {
       c.won += 1;
-      c.revenue += Number(deal.value) || 0;
+      c.revenue += Number(deal.saleValue != null ? deal.saleValue : deal.value) || 0;
     }
     return c;
   };

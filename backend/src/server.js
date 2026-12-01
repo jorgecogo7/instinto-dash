@@ -111,6 +111,7 @@ app.use('/api/contracts', requireAdminAuth, contractsRoutes);
 app.use('/api/forms', requireAdminAuth, formsRoutes);
 app.use('/api/reports', requireAdminAuth, reportsRoutes);
 app.use('/api/alerts', requireAdminAuth, alertsRoutes);
+app.use('/api/crm-overview', requireAdminAuth, crmRoutes.overviewRouter);
 app.use('/api/crm/:clientId', requireAdminAuth, crmRoutes.adminRouter);
 app.use('/api/campaigns/:clientId', requireAdminAuth, campaignsRoutes);
 // Pausar/ativar campanhas, conjuntos e anúncios que já existem (só a agência).

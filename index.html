@@ -2324,6 +2324,26 @@
     .al-actions{ width:100%; padding-left:46px; }
     .al-client-head{ flex-wrap:wrap; }
   }
+  /* CRM: lead novo, próxima ação, tarefas, motivo de perda */
+  .cc-new{ font-size:10.5px; font-weight:700; color:#fff; background:var(--flame, #ff6a2b); border-radius:6px; padding:1px 6px; margin-left:6px; white-space:nowrap; }
+  .cc-next{ font-size:11.5px; margin-top:6px; color:var(--muted, #8A9099); }
+  .cc-next.late{ color:var(--red); font-weight:600; }
+  .cc-next.today{ color:var(--amber, #f5a524); font-weight:600; }
+  .cc-newbanner{ display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:10px 14px; margin:0 0 12px; border-radius:10px; background:rgba(255,106,43,.12); border:1px solid rgba(255,106,43,.35); font-size:13px; }
+  .cc-tasks{ display:flex; flex-direction:column; gap:6px; margin-bottom:12px; }
+  .cc-task{ display:flex; align-items:center; gap:8px; font-size:13px; padding:6px 8px; border:1px solid var(--line, rgba(255,255,255,.08)); border-radius:8px; }
+  .cc-task.done .cc-task-t{ text-decoration:line-through; opacity:.6; }
+  .cc-task .cc-task-t{ flex:1; min-width:0; }
+  .cc-task .cc-task-d{ font-size:11.5px; color:var(--muted, #8A9099); white-space:nowrap; }
+  .cc-task .cc-task-d.late{ color:var(--red); }
+  .cc-task button{ background:none; border:none; color:var(--muted, #8A9099); cursor:pointer; font-size:14px; }
+  .cc-task-add{ display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+  .cc-task-add input[type=text]{ flex:1 1 180px; }
+  .cc-task-add input[type=datetime-local]{ flex:0 1 190px; }
+  .cc-consent{ font-size:11.5px; color:var(--muted, #8A9099); margin:-4px 0 8px; }
+  .today-crm-row{ display:flex; justify-content:space-between; gap:10px; padding:8px 0; border-bottom:1px solid var(--line, rgba(255,255,255,.06)); cursor:pointer; font-size:13px; }
+  .today-crm-row:last-child{ border-bottom:none; }
+  .today-crm-row .tc-b{ display:flex; gap:10px; flex-wrap:wrap; justify-content:flex-end; }
 </style>
 </head>
 <body>
@@ -2636,6 +2656,7 @@
       </div>
       <div class="hj-summary" id="hjSummary"></div>
       <div id="hjAlerts"></div>
+      <div id="hjCrm"></div>
       <div id="hjIntegrations"></div>
       <div class="panel">
         <div class="panel-head"><div><h3>Carteira</h3><div class="panel-head-sub">Quem piorou aparece primeiro · clique num cliente pra abrir o painel dele</div></div></div>
@@ -3106,6 +3127,7 @@
           <select class="modal-input cc-adfilter" id="ccFilterCampaign" onchange="ccRender()"><option value="">Todas as campanhas</option></select>
           <select class="modal-input cc-adfilter" id="ccFilterAd" onchange="ccRender()"><option value="">Todos os anúncios</option></select>
         </div>
+        <div class="cc-newbanner" id="ccNewBanner" style="display:none;"></div>
         <div class="crm-board cc-board" id="ccBoard"></div>
         <div class="cc-list" id="ccList" style="display:none;"></div>
       </div>
@@ -3222,11 +3244,29 @@
           </div>
           <div class="modal-row" id="ccdFunnelRow">
             <div><label class="modal-label">Funil</label><select class="modal-input" id="ccdFunnel" onchange="ccFillDealStages(this.value)"></select></div>
-            <div><label class="modal-label">Etapa</label><select class="modal-input" id="ccdStage"></select></div>
+            <div><label class="modal-label">Etapa</label><select class="modal-input" id="ccdStage" onchange="ccDealKindRows()"></select></div>
           </div>
           <div class="modal-row">
             <div><label class="modal-label">Valor (R$)</label><input class="modal-input" id="ccdValue" inputmode="decimal" placeholder="Ex: 1.500,00"></div>
             <div><label class="modal-label">Responsável</label><input class="modal-input" id="ccdOwner" maxlength="80" list="ccOwnerList" placeholder="Quem cuida do negócio"></div>
+          </div>
+          <div class="modal-row">
+            <div><label class="modal-label">Produto ou serviço de interesse</label><input class="modal-input" id="ccdProduct" maxlength="120" placeholder="Ex: implante, apartamento 2 quartos"></div>
+            <div><label class="modal-label">Cidade</label><input class="modal-input" id="ccdCity" maxlength="80" placeholder="Ex: São Paulo"></div>
+          </div>
+          <div class="modal-row">
+            <div><label class="modal-label">Bairro</label><input class="modal-input" id="ccdNeighborhood" maxlength="80" placeholder="Ex: Moema"></div>
+            <div><label class="modal-label">Consentimento (LGPD)</label>
+              <select class="modal-input" id="ccdConsent"><option value="">Não informado</option><option value="sim">Autorizou o contato</option><option value="nao">Não autorizou</option></select></div>
+          </div>
+          <div class="cc-consent" id="ccdConsentInfo"></div>
+          <div class="modal-row" id="ccdSaleRow" style="display:none;">
+            <div><label class="modal-label">Valor vendido (R$)</label><input class="modal-input" id="ccdSaleValue" inputmode="decimal" placeholder="Ex: 1.500,00"></div>
+            <div><label class="modal-label">Data da venda</label><input class="modal-input" id="ccdSaleDate" type="date"></div>
+          </div>
+          <div class="modal-row" id="ccdLostRow" style="display:none;">
+            <div><label class="modal-label">Motivo da perda *</label><select class="modal-input" id="ccdLostReason"></select></div>
+            <div><label class="modal-label">Detalhe (opcional)</label><input class="modal-input" id="ccdLostDetail" maxlength="300" placeholder="Ex: achou caro"></div>
           </div>
           <div class="modal-row">
             <div><label class="modal-label">Origem</label>
@@ -3251,12 +3291,36 @@
             <label class="modal-label">Respostas do formulário</label>
             <div class="cc-answers" id="ccDealAnswers"></div>
           </div>
+          <label class="modal-label">Próximas ações (tarefas)</label>
+          <div class="cc-tasks" id="ccTasks"></div>
+          <form class="cc-task-add" onsubmit="ccAddTask(event)">
+            <input class="modal-input" type="text" id="ccTaskText" maxlength="200" placeholder="Ex: ligar para confirmar a visita">
+            <input class="modal-input" type="datetime-local" id="ccTaskDue" aria-label="Quando">
+            <button type="submit" class="btn-add" style="flex-shrink:0;">Adicionar</button>
+          </form>
           <label class="modal-label">Histórico</label>
           <form onsubmit="ccAddComment(event)" style="display:flex; gap:8px; margin-bottom:12px;">
             <input class="modal-input" id="ccComment" maxlength="2000" placeholder="Escreva um comentário">
             <button type="submit" class="btn-add" style="flex-shrink:0;">Comentar</button>
           </form>
           <div class="cc-timeline" id="ccTimeline"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Motivo da perda (ao arrastar para uma etapa de perda) -->
+    <div class="drawer-overlay" id="ccLostModal" onclick="if(event.target===this) ccLostCancel()">
+      <div class="modal-box" style="width:420px;">
+        <div class="modal-head"><h3>Por que perdeu?</h3><button type="button" class="modal-close" onclick="ccLostCancel()">✕</button></div>
+        <div id="ccLostError" class="modal-error" style="display:none;"></div>
+        <p class="footnote" style="border:none; padding:0; margin:0 0 10px;" id="ccLostWho"></p>
+        <label class="modal-label">Motivo *</label>
+        <select class="modal-input" id="ccLostSel"></select>
+        <label class="modal-label">Detalhe (opcional)</label>
+        <input class="modal-input" id="ccLostTxt" maxlength="300" placeholder="Ex: fechou com outra clínica">
+        <div class="modal-actions">
+          <button type="button" class="btn-cancel" onclick="ccLostCancel()">Cancelar</button>
+          <button type="button" class="btn-add" id="ccLostSave" onclick="ccLostConfirm()">Salvar</button>
         </div>
       </div>
     </div>
@@ -7225,9 +7289,31 @@
     return { score, tag: '', label: 'Estável' };
   }
 
+  // CRM na tela Hoje: leads novos que ninguém abriu e follow-ups atrasados, por cliente.
+  async function loadTodayCrm(){
+    const el = document.getElementById('hjCrm');
+    if (!el || CLIENT_MODE || PUBLIC_TOKEN) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/crm-overview`, { headers: authHeaders() });
+      if (!res.ok) { el.innerHTML = ''; return; }
+      const data = await res.json();
+      const rows = (data.clients || []).filter(c => c.newLeads || c.overdueTasks || c.dueTodayTasks)
+        .sort((a, b) => (b.overdueTasks - a.overdueTasks) || (b.newLeads - a.newLeads));
+      if (!rows.length) { el.innerHTML = '<div class="hj-al-box ok">✓ CRM em dia: nenhum lead novo esperando e nenhum follow-up atrasado</div>'; return; }
+      const tot = k => rows.reduce((s, c) => s + (c[k] || 0), 0);
+      el.innerHTML = `<div class="hj-al-box">
+        <div class="hj-al-head"><div><b>CRM</b> · ${tot('newLeads')} lead${tot('newLeads') === 1 ? ' novo' : 's novos'} sem abrir · ${tot('overdueTasks')} follow-up${tot('overdueTasks') === 1 ? '' : 's'} atrasado${tot('overdueTasks') === 1 ? '' : 's'} · ${tot('dueTodayTasks')} para hoje</div></div>
+        ${rows.map(c => `<div class="today-crm-row" onclick="openClientDetail('${escapeAttr(c.clientId)}'); wsGo('crm');">
+          <b>${escapeHtml(c.name)}</b>
+          <span class="tc-b">${c.newLeads ? `<span>🔔 ${c.newLeads} novo${c.newLeads > 1 ? 's' : ''}</span>` : ''}${c.overdueTasks ? `<span style="color:var(--red)">⏰ ${c.overdueTasks} atrasado${c.overdueTasks > 1 ? 's' : ''}</span>` : ''}${c.dueTodayTasks ? `<span>📅 ${c.dueTodayTasks} hoje</span>` : ''}${c.lastLeadAt ? `<span class="cc-dim">último lead ${escapeHtml(sinceText(c.lastLeadAt))}</span>` : ''}</span>
+        </div>`).join('')}
+      </div>`;
+    } catch (e) { el.innerHTML = ''; }
+  }
   async function loadToday(force){
     const list = document.getElementById('hjList');
     if (!list || CLIENT_MODE || PUBLIC_TOKEN) return;
+    loadTodayCrm();
     const seq = ++hjSeq;
     const days = Number(document.getElementById('hjRange').value) || 7;
     // Dias completos: termina ontem (hoje ainda está em andamento e distorceria a comparação).
@@ -13558,6 +13644,7 @@
       Object.assign(ccState, {
         clientId, funnels, funnelId: fid, stages: funnels.find(f => f.id === fid).stages, deals: data.deals, tags: data.tags || [],
         me: data.me || '', role: data.role || '', whatsapp: data.whatsapp || null, mock: !!data.mock, loaded: true,
+        lostReasons: data.lostReasons || [],
       });
       ccError('');
       ccSetUnread(data.deals.reduce((s, d) => s + (d.unread || 0), 0), true);
@@ -13662,6 +13749,81 @@
       return hay.includes(q) || (qDigits.length >= 3 && String(d.phone || '').replace(/\D/g, '').includes(qDigits));
     });
   }
+  // Próxima ação do negócio (tarefa em aberto mais próxima), com aviso de atraso.
+  function ccDueClass(iso){
+    if (!iso) return '';
+    const t = new Date(iso), now = new Date();
+    if (t < now) return 'late';
+    return t.toDateString() === now.toDateString() ? 'today' : '';
+  }
+  function ccDueText(iso){
+    if (!iso) return 'sem data';
+    const t = new Date(iso), now = new Date();
+    const hm = t.toLocaleTimeString('pt-BR', { hour:'2-digit', minute:'2-digit' });
+    const tomorrow = new Date(now); tomorrow.setDate(now.getDate() + 1);
+    if (t.toDateString() === now.toDateString()) return `hoje ${hm}`;
+    if (t.toDateString() === tomorrow.toDateString()) return `amanhã ${hm}`;
+    return `${t.toLocaleDateString('pt-BR', { day:'2-digit', month:'2-digit' })} ${hm}`;
+  }
+  function ccNextHtml(d){
+    const t = d.nextTask;
+    if (!t) return '';
+    const cls = ccDueClass(t.dueAt);
+    return `<div class="cc-next ${cls}">⏰ ${cls === 'late' ? 'Atrasada: ' : ''}${escapeHtml(t.text)} · ${escapeHtml(ccDueText(t.dueAt))}</div>`;
+  }
+  function ccNewChip(d){ return d.unseen ? '<span class="cc-new" title="Lead novo: ainda ninguém abriu">Novo</span>' : ''; }
+  function ccRenderNewBanner(){
+    const el = document.getElementById('ccNewBanner');
+    if (!el) return;
+    const n = ccState.deals.filter(d => d.unseen).length;
+    const late = ccState.deals.filter(d => d.nextTask && ccDueClass(d.nextTask.dueAt) === 'late').length;
+    if (!n && !late) { el.style.display = 'none'; return; }
+    el.style.display = 'flex';
+    el.innerHTML = `<span>${n ? `🔔 <b>${n}</b> lead${n > 1 ? 's novos' : ' novo'} esperando o primeiro contato.` : ''}${n && late ? ' ' : ''}${late ? `⏰ <b>${late}</b> negócio${late > 1 ? 's' : ''} com tarefa atrasada.` : ''}</span>${n ? '<button type="button" class="btn-cancel" onclick="ccSeenAll()">Marcar todos como vistos</button>' : ''}`;
+  }
+  async function ccSeenAll(){
+    try { await ccApi('/seen-all', { method: 'POST', body: '{}' }); ccState.deals.forEach(d => { d.unseen = false; }); ccRender(); }
+    catch (e) { ccError(e.message); }
+  }
+  function ccStageKind(stageId, funnelId){
+    const f = ccFunnel(funnelId || ccState.funnelId);
+    const st = f && f.stages.find(s => s.id === stageId);
+    return (st && st.kind) || 'open';
+  }
+  function ccLostOptions(sel){
+    return '<option value="">Escolha o motivo</option>' + (ccState.lostReasons || []).map(r => `<option value="${escapeAttr(r.id)}"${r.id === sel ? ' selected' : ''}>${escapeHtml(r.label)}</option>`).join('');
+  }
+  function ccDealKindRows(){
+    const kind = ccStageKind(document.getElementById('ccdStage').value, document.getElementById('ccdFunnel').value);
+    document.getElementById('ccdSaleRow').style.display = kind === 'won' ? '' : 'none';
+    document.getElementById('ccdLostRow').style.display = kind === 'lost' ? '' : 'none';
+  }
+  let ccLostPending = null;
+  function ccAskLost(deal, stageId){
+    ccLostPending = { id: deal.id, stageId };
+    document.getElementById('ccLostWho').textContent = `"${deal.name}" vai para uma etapa de perda. O motivo entra no relatório do CRM.`;
+    document.getElementById('ccLostSel').innerHTML = ccLostOptions(deal.lostReason || '');
+    document.getElementById('ccLostTxt').value = deal.lostReasonDetail || '';
+    ccMsgEl('ccLostError', '');
+    ccOpenModal('ccLostModal');
+  }
+  function ccLostCancel(){ ccLostPending = null; ccCloseModal('ccLostModal'); }
+  async function ccLostConfirm(){
+    if (!ccLostPending) return ccCloseModal('ccLostModal');
+    const lostReason = document.getElementById('ccLostSel').value;
+    if (!lostReason) return ccMsgEl('ccLostError', 'Escolha o motivo da perda.');
+    const { id, stageId } = ccLostPending;
+    const deal = ccState.deals.find(d => d.id === id);
+    const btn = document.getElementById('ccLostSave'); btn.disabled = true;
+    try {
+      const updated = await ccApi(`/deals/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ stageId, lostReason, lostReasonDetail: document.getElementById('ccLostTxt').value.trim() }) });
+      if (deal) Object.assign(deal, updated);
+      ccLostPending = null;
+      ccCloseModal('ccLostModal');
+      ccRender();
+    } catch (e) { ccMsgEl('ccLostError', e.message); }
+    finally { btn.disabled = false; }
+  }
   function ccRender(){
     const stages = ccState.stages;
     const sum = arr => arr.reduce((s, d) => s + (d.value || 0), 0);
@@ -13693,6 +13855,7 @@
       ? `<a class="cc-wa" href="#" onclick="event.stopPropagation(); event.preventDefault(); ccGoConv('${escapeAttr(d.conversationId)}')">💬 Conversa${d.unread ? ` <span class="cc-unread">${d.unread}</span>` : ''}</a>`
       : (d.phone ? `<a class="cc-wa" href="${escapeAttr(ccWaLink(d.phone))}" target="_blank" rel="noopener" onclick="event.stopPropagation()">💬 WhatsApp</a>` : '');
 
+    ccRenderNewBanner();
     // Quadro
     const board = document.getElementById('ccBoard');
     board.innerHTML = '';
@@ -13708,10 +13871,11 @@
         <div class="crm-col-head"><span class="cc-col-title"><b>${escapeHtml(stage.name)}</b><small>${escapeHtml(ccMoney(sum(inStage)) || 'R$ 0')}</small></span><span class="crm-col-count">${inStage.length}</span></div>
         <div class="crm-col-cards">${inStage.length ? inStage.map(d => `
           <div class="crm-card" draggable="true" data-id="${escapeAttr(d.id)}" onclick="ccOpenDeal('${escapeAttr(d.id)}')">
-            <div class="cc-card-top"><div class="crm-card-name">${escapeHtml(d.name)}</div>${d.unread ? `<span class="cc-unread" title="Mensagens não lidas">${d.unread}</span>` : ''}</div>
+            <div class="cc-card-top"><div class="crm-card-name">${escapeHtml(d.name)}${ccNewChip(d)}</div>${d.unread ? `<span class="cc-unread" title="Mensagens não lidas">${d.unread}</span>` : ''}</div>
             <div class="cc-card-line"><span>${d.phone ? `📞 ${escapeHtml(d.phone)}` : escapeHtml(d.email || d.company || '')}</span>${d.value != null ? `<span class="cc-value">${escapeHtml(ccMoney(d.value))}</span>` : ''}</div>
             <div class="cc-origin-line">${ccOriginInline(d.origin)}</div>
             ${ccTagsHtml(d.tags)}
+            ${ccNextHtml(d)}
             <div class="crm-card-foot">${convHtml(d) || '<span></span>'}<span class="crm-card-source">${d.owner ? `<span class="cc-owner">👤 ${escapeHtml(d.owner)}</span> ` : ''}${escapeHtml(ccAgo(d.createdAt))}</span></div>
           </div>`).join('') : '<div class="crm-empty-col">Nenhum negócio aqui</div>'}</div>`;
       col.querySelectorAll('.crm-card').forEach(card => {
@@ -13734,10 +13898,11 @@
         return `
         <div class="cc-row" onclick="ccOpenDeal('${escapeAttr(d.id)}')" style="border-left:3px solid ${st ? ccC(st.color) : 'var(--line)'};">
           <div style="min-width:0;">
-            <div class="cc-row-name">${escapeHtml(d.name)}${d.unread ? ` <span class="cc-unread">${d.unread}</span>` : ''}</div>
+            <div class="cc-row-name">${escapeHtml(d.name)}${ccNewChip(d)}${d.unread ? ` <span class="cc-unread">${d.unread}</span>` : ''}</div>
             <div class="cc-row-sub">${d.phone ? `<span>📞 ${escapeHtml(d.phone)}</span>` : ''}<span>${CC_SOURCES[d.source] || CC_SOURCES.manual} · ${escapeHtml(ccAgo(d.createdAt))}</span>${d.owner ? `<span class="cc-owner">👤 ${escapeHtml(d.owner)}</span>` : ''}${convHtml(d)}</div>
             <div class="cc-origin-line">${ccOriginInline(d.origin)}</div>
             ${ccTagsHtml(d.tags)}
+            ${ccNextHtml(d)}
           </div>
           <div class="cc-row-right">
             <select class="modal-input" onclick="event.stopPropagation()" onchange="ccMove('${escapeAttr(d.id)}', this.value)" aria-label="Etapa">
@@ -13752,6 +13917,7 @@
   async function ccMove(id, stageId){
     const deal = ccState.deals.find(d => d.id === id);
     if (!deal || !stageId || deal.stageId === stageId) return;
+    if (ccStageKind(stageId, deal.funnelId) === 'lost') { ccRender(); return ccAskLost(deal, stageId); }
     const prev = deal.stageId;
     deal.stageId = stageId; // otimista
     ccRender();
@@ -13818,6 +13984,7 @@
     const sel = document.getElementById('ccdStage');
     sel.innerHTML = (f ? f.stages : []).map(s => `<option value="${escapeAttr(s.id)}">${escapeHtml(s.name)}</option>`).join('');
     if (selected && f && f.stages.some(s => s.id === selected)) sel.value = selected;
+    if (document.getElementById('ccdSaleRow')) ccDealKindRows();
   }
   function ccOpenDeal(id){
     const d = id ? ccState.deals.find(x => x.id === id) : null;
@@ -13835,6 +14002,21 @@
     set('ccdValue', d?.value != null ? d.value.toLocaleString('pt-BR', { minimumFractionDigits: d.value % 1 ? 2 : 0 }) : '');
     set('ccdSource', d?.source || 'manual'); set('ccdSourceDetail', d?.sourceDetail);
     set('ccdOwner', d ? d.owner : ccState.me); set('ccdNotes', d?.notes);
+    set('ccdProduct', d?.productInterest); set('ccdCity', d?.city); set('ccdNeighborhood', d?.neighborhood);
+    set('ccdSaleValue', d?.saleValue != null ? d.saleValue.toLocaleString('pt-BR', { minimumFractionDigits: d.saleValue % 1 ? 2 : 0 }) : '');
+    set('ccdSaleDate', d?.saleDate);
+    document.getElementById('ccdLostReason').innerHTML = ccLostOptions(d?.lostReason || '');
+    set('ccdLostDetail', d?.lostReasonDetail);
+    const consentVal = d?.consent ? (d.consent.given ? 'sim' : 'nao') : '';
+    set('ccdConsent', consentVal);
+    document.getElementById('ccdConsent').dataset.initial = consentVal;
+    document.getElementById('ccdConsentInfo').textContent = d?.consent ? `${d.consent.given ? 'Autorizou' : 'Não autorizou'} · ${d.consent.source || ''}${d.consent.at ? ' · ' + new Date(d.consent.at).toLocaleDateString('pt-BR') : ''}` : '';
+    ccDealKindRows();
+    if (d && d.unseen) {
+      d.unseen = false;
+      ccApi(`/deals/${encodeURIComponent(d.id)}/seen`, { method: 'POST', body: '{}' }).catch(() => {});
+      ccRender();
+    }
     ccTagPicker('ccdTags', d?.tags || []);
     document.getElementById('ccdDelete').style.visibility = d ? 'visible' : 'hidden';
     const quick = document.getElementById('ccDealQuick');
@@ -13852,6 +14034,7 @@
       document.getElementById('ccDealAnswers').innerHTML = answers.map(a => `<div><span>${escapeHtml(a.question || 'Pergunta')}</span>${escapeHtml(a.answer)}</div>`).join('');
       document.getElementById('ccComment').value = '';
       ccRenderTimeline(d);
+      ccRenderTasks(d);
     }
     ccOpenModal('ccDealModal');
     if (!d) setTimeout(() => document.getElementById('ccdName').focus(), 300);
@@ -13863,6 +14046,45 @@
         <div class="cc-ev-text">${escapeHtml(h.text || '')}</div>
         <div class="cc-ev-meta">${escapeHtml(h.by?.name || '')}${h.by?.name ? ' · ' : ''}${h.at ? escapeHtml(new Date(h.at).toLocaleString('pt-BR', { dateStyle:'short', timeStyle:'short' })) : ''}</div>
       </div>`).join('') : '<div class="footnote" style="border:none; padding:0;">Sem histórico ainda.</div>';
+  }
+  function ccRenderTasks(d){
+    const el = document.getElementById('ccTasks');
+    const tasks = [...(d.tasks || [])].sort((a, b) => (a.done - b.done) || String(a.dueAt || '9999').localeCompare(String(b.dueAt || '9999')));
+    el.innerHTML = tasks.length ? tasks.map(t => `
+      <div class="cc-task ${t.done ? 'done' : ''}">
+        <input type="checkbox" ${t.done ? 'checked' : ''} onchange="ccToggleTask('${escapeAttr(t.id)}', this.checked)" aria-label="Concluída">
+        <span class="cc-task-t">${escapeHtml(t.text)}</span>
+        <span class="cc-task-d ${t.done ? '' : ccDueClass(t.dueAt)}">${t.done ? 'feita' : escapeHtml(ccDueText(t.dueAt))}</span>
+        <button type="button" title="Excluir tarefa" onclick="ccDeleteTask('${escapeAttr(t.id)}')">✕</button>
+      </div>`).join('') : '<div class="cc-dim" style="font-size:12.5px;">Nenhuma tarefa. Combine o próximo passo com o lead e anote aqui.</div>';
+  }
+  function ccApplyDeal(updated){
+    const i = ccState.deals.findIndex(d => d.id === updated.id);
+    if (i >= 0) ccState.deals[i] = { ...ccState.deals[i], ...updated };
+    const d = ccState.deals[i] || updated;
+    ccRenderTasks(d); ccRenderTimeline(d); ccRender();
+  }
+  async function ccAddTask(ev){
+    ev.preventDefault();
+    if (!ccCurrentId) return;
+    const text = document.getElementById('ccTaskText').value.trim();
+    const due = document.getElementById('ccTaskDue').value;
+    if (!text) return ccDealError('Escreva o que precisa ser feito.');
+    try {
+      const updated = await ccApi(`/deals/${encodeURIComponent(ccCurrentId)}/tasks`, { method: 'POST', body: JSON.stringify({ text, dueAt: due ? new Date(due).toISOString() : '' }) });
+      document.getElementById('ccTaskText').value = ''; document.getElementById('ccTaskDue').value = '';
+      ccDealError(''); ccApplyDeal(updated);
+    } catch (e) { ccDealError(e.message); }
+  }
+  async function ccToggleTask(taskId, done){
+    if (!ccCurrentId) return;
+    try { ccApplyDeal(await ccApi(`/deals/${encodeURIComponent(ccCurrentId)}/tasks/${encodeURIComponent(taskId)}`, { method: 'PATCH', body: JSON.stringify({ done }) })); }
+    catch (e) { ccDealError(e.message); }
+  }
+  async function ccDeleteTask(taskId){
+    if (!ccCurrentId || !confirm('Excluir esta tarefa?')) return;
+    try { ccApplyDeal(await ccApi(`/deals/${encodeURIComponent(ccCurrentId)}/tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE' })); }
+    catch (e) { ccDealError(e.message); }
   }
   function ccAfterDealChange(){
     ccRender();
@@ -13876,7 +14098,18 @@
       name: g('ccdName'), phone: g('ccdPhone'), email: g('ccdEmail'), funnelId: g('ccdFunnel'), stageId: g('ccdStage'),
       value: g('ccdValue'), source: g('ccdSource'), sourceDetail: g('ccdSourceDetail'), owner: g('ccdOwner'),
       tags: ccTagPickerValue('ccdTags'), notes: document.getElementById('ccdNotes').value.trim(),
+      productInterest: g('ccdProduct'), city: g('ccdCity'), neighborhood: g('ccdNeighborhood'),
     };
+    const kind = ccStageKind(body.stageId, body.funnelId);
+    if (kind === 'won') { body.saleValue = g('ccdSaleValue'); body.saleDate = g('ccdSaleDate'); }
+    if (kind === 'lost') {
+      body.lostReason = g('ccdLostReason'); body.lostReasonDetail = g('ccdLostDetail');
+      if (!body.lostReason) return ccDealError('Escolha o motivo da perda.');
+    }
+    const consentEl = document.getElementById('ccdConsent');
+    if (consentEl.value !== (consentEl.dataset.initial || '')) {
+      body.consent = consentEl.value ? { given: consentEl.value === 'sim', source: 'Registrado no CRM' } : null;
+    }
     const btn = document.getElementById('ccdSave');
     btn.disabled = true;
     try {
@@ -14385,6 +14618,11 @@
           <div class="cc-stack"><div style="width:${qp(q.qualified)}%; background:var(--green)"></div><div style="width:${qp(q.disqualified)}%; background:var(--red)"></div></div>
         </div>
         <div class="panel"><h3 class="cc-rep-h">Leads por origem</h3><p class="cc-rep-sub">De onde vieram os leads do período.</p><div class="cc-table-wrap" style="border:none;">${src}</div></div>
+      </div>
+      <div class="cc-rep-grid" style="margin-top:14px;">
+        <div class="panel"><h3 class="cc-rep-h">Motivos de perda</h3><p class="cc-rep-sub">Dos leads do período que estão em etapa de perda.</p>${(r.lostReasons || []).length ? `<table class="cc-table" style="font-size:12.5px;"><thead><tr><th>Motivo</th><th>Leads</th></tr></thead><tbody>${r.lostReasons.map(x => `<tr><td>${escapeHtml(x.label || x.id)}</td><td data-l="Leads">${x.count}</td></tr>`).join('')}</tbody></table>` : '<div class="cc-dim">Nenhuma perda no período.</div>'}</div>
+        <div class="panel"><h3 class="cc-rep-h">Follow-up</h3><p class="cc-rep-sub">Tarefas em aberto dos negócios deste funil.</p>
+          <div class="cc-qual"><div><b style="color:var(--red)">${(r.tasks || {}).overdue || 0}</b><span>Atrasadas</span></div><div><b>${(r.tasks || {}).dueToday || 0}</b><span>Para hoje</span></div></div></div>
       </div>
       ${adBlock}`;
   }
