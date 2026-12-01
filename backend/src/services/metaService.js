@@ -793,10 +793,130 @@ async function listPagesForAdAccount(adAccountId) {
   };
 }
 
+
+function requireAdAccount(adAccountId) {
+  const act = normalizeAdAccountId(adAccountId);
+  if (!act) {
+    const err = new Error('Informe a conta de anúncios.');
+    err.status = 400;
+    throw err;
+  }
+  if (!hasRealCredentials()) {
+    const err = new Error('O token do usuário do sistema da Meta não está configurado.');
+    err.status = 409;
+    throw err;
+  }
+  return act;
+}
+
+function pixelEventTotals(stats) {
+  const totals = {};
+  for (const row of stats.data || stats || []) {
+    const cells = row && row.data;
+    if (Array.isArray(cells)) {
+      for (const cell of cells) {
+        const name = cell.value || cell.event || cell.name;
+        const count = Number(cell.count ?? cell.value_count ?? cell.frequency ?? 0);
+        if (name) totals[name] = (totals[name] || 0) + (Number.isFinite(count) ? count : 0);
+      }
+    } else if (cells && typeof cells === 'object') {
+      for (const [name, count] of Object.entries(cells)) {
+        const n = Number(count);
+        if (name) totals[name] = (totals[name] || 0) + (Number.isFinite(n) ? n : 0);
+      }
+    }
+  }
+  return Object.entries(totals)
+    .map(([event, count]) => ({ event, count }))
+    .sort((a, b) => b.count - a.count);
+}
+
+// Pixels/conjuntos de dados da conta e os eventos disparados recentemente.
+async function listPixelsForAdAccount(adAccountId) {
+  const act = requireAdAccount(adAccountId);
+  const raw = await graphGetAll(act + '/adspixels', {
+    fields: 'id,name,last_fired_time,is_unavailable,owner_business,event_stats,event_time_min,event_time_max',
+    limit: 50,
+  }, 5);
+  const start = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const pixels = [];
+  const errors = [];
+  for (const p of raw) {
+    if (!p || !p.id) continue;
+    const item = {
+      id: String(p.id),
+      name: p.name || null,
+      lastFiredTime: p.last_fired_time || null,
+      unavailable: !!p.is_unavailable,
+      ownerBusiness: p.owner_business ? { id: String(p.owner_business.id), name: p.owner_business.name || null } : null,
+      eventStats: p.event_stats || null,
+      events: [],
+    };
+    try {
+      const stats = await graphGet(`${p.id}/stats`, { aggregation: 'event_total_counts', start_time: start });
+      item.events = pixelEventTotals(stats);
+    } catch (e1) {
+      try {
+        const stats = await graphGet(`${p.id}/stats`, { aggregation: 'event', start_time: start });
+        item.events = pixelEventTotals(stats);
+      } catch (e2) {
+        errors.push({ source: `pixel:${p.id}/stats`, error: e2.message || String(e2) });
+      }
+    }
+    pixels.push(item);
+  }
+  let customConversions = [];
+  try {
+    customConversions = (await graphGetAll(`${act}/customconversions`, {
+      fields: 'id,name,pixel,custom_event_type,event_source_type,is_archived',
+      limit: 100,
+    }, 5)).map((c) => ({
+      id: String(c.id),
+      name: c.name || null,
+      pixelId: c.pixel && (c.pixel.id || c.pixel) ? String(c.pixel.id || c.pixel) : null,
+      customEventType: c.custom_event_type || null,
+      eventSourceType: c.event_source_type || null,
+      archived: !!c.is_archived,
+    }));
+  } catch (e) {
+    errors.push({ source: 'customconversions', error: e.message || String(e) });
+  }
+  return { adAccountId: act, pixels, customConversions, errors, statsWindowDays: 7 };
+}
+
+// Lê de volta campanha, conjuntos e anúncios para conferir Advantage+, idade e destino.
+async function getCampaignReview(adAccountId, campaignId) {
+  const act = requireAdAccount(adAccountId);
+  const id = String(campaignId || '').replace(/\D/g, '');
+  if (!id) {
+    const err = new Error('Informe o ID da campanha.');
+    err.status = 400;
+    throw err;
+  }
+  const campaign = await graphGet(id, {
+    fields: 'id,name,account_id,status,effective_status,objective,daily_budget,lifetime_budget,is_adset_budget_sharing_enabled,advantage_state_info,smart_promotion_type,bid_strategy,special_ad_categories,configured_status',
+  });
+  const campAct = normalizeAdAccountId(campaign.account_id);
+  if (campAct && campAct !== act) {
+    const err = new Error('Essa campanha não pertence à conta deste cliente.');
+    err.status = 404;
+    throw err;
+  }
+  const adsets = await graphGetAll(`${id}/adsets`, {
+    fields: 'id,name,status,effective_status,daily_budget,lifetime_budget,optimization_goal,destination_type,promoted_object,targeting,bid_strategy,dsa_beneficiary,dsa_payor,billing_event',
+    limit: 50,
+  }, 5);
+  const ads = await graphGetAll(`${id}/ads`, {
+    fields: 'id,name,status,effective_status,adset_id',
+    limit: 100,
+  }, 5);
+  return { campaign, adsets, ads };
+}
+
 module.exports = {
   resolveInstagram,
   getCampaignsWithAds, getAccountReport, verifyAdAccount, findInstagramForPage, getPageWhatsappNumber,
-  hasRealCredentials, normalizeAdAccountId, mapMetaResponse, listPagesForAdAccount, graphGet, graphGetAll, friendlyError,
+  hasRealCredentials, normalizeAdAccountId, mapMetaResponse, listPagesForAdAccount, listPixelsForAdAccount, getCampaignReview, graphGet, graphGetAll, friendlyError,
   pickResult, RESULT_LABELS, RESULT_ACTIONS, resultActionsFor, accountResultLabel,
 };
 

@@ -200,7 +200,8 @@ function buildMetaRequests(draft, account, ctx) {
       targeting,
     };
     if (obj.destination) adset.destination_type = obj.destination;
-    if (obj.event) adset.promoted_object = { pixel_id: s.pixelId, custom_event_type: obj.event };
+    const eventType = s.conversionEvent || obj.event;
+    if (eventType) adset.promoted_object = { pixel_id: s.pixelId, custom_event_type: eventType };
     if (s.objective === 'mensagens') adset.promoted_object = { page_id: m.pageId };
     if (s.startDate > today) adset.start_time = `${s.startDate}T00:00:00${ctx.tz}`;
     if (s.endDate) adset.end_time = `${s.endDate}T23:59:00${ctx.tz}`;
