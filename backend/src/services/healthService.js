@@ -5,6 +5,7 @@
  *  - anúncios reprovados ou com problema em campanhas ativas;
  *  - conta sem veicular há dias;
  *  - custo por resultado bem acima da média recente;
+ *  - CTR do link caindo forte (criativo cansado);
  *  - integração desconectada ou com erro (Meta, Google, Instagram).
  * Roda sozinho de tempos em tempos (server.js) e também sob demanda.
  */
@@ -93,6 +94,28 @@ function cpaSpikeAlert(platform, spendByDate, resultsByDate, unit = 'resultado')
     `De ${from} a ${to}: ${brl(cpa)} por ${unit} (${Number(rRes.toFixed(1)).toLocaleString('pt-BR')} no total), contra ${brl(baseCpa)} nos ${CPA_BASE_DAYS} dias anteriores. Vale olhar criativos cansados, público e lances.`, { ...extra, cpa, ratio })];
 }
 
+/* ---------- CTR caiu ----------
+ * CTR do link (cliques no link / impressões) dos últimos 3 dias completos contra os
+ * 11 dias antes. Só avisa com volume (>= 5.000 impressões na base e >= 1.000 no
+ * recente) e queda de 35% ou mais: costuma ser criativo cansado ou público saturado.
+ */
+const CTR_MIN_BASE_IMPR = 5000, CTR_MIN_RECENT_IMPR = 1000, CTR_WARN_DROP = 0.35;
+function ctrDropAlert(platform, imprByDate, clicksByDate) {
+  const sum = (from, to, m) => { let t = 0; for (let i = from; i <= to; i++) t += num(m[spDate(i)]); return t; };
+  const rImp = sum(1, CPA_RECENT_DAYS, imprByDate), rClk = sum(1, CPA_RECENT_DAYS, clicksByDate);
+  const bImp = sum(CPA_RECENT_DAYS + 1, CPA_RECENT_DAYS + CPA_BASE_DAYS, imprByDate);
+  const bClk = sum(CPA_RECENT_DAYS + 1, CPA_RECENT_DAYS + CPA_BASE_DAYS, clicksByDate);
+  if (bImp < CTR_MIN_BASE_IMPR || rImp < CTR_MIN_RECENT_IMPR || bClk <= 0) return [];
+  const baseCtr = bClk / bImp, ctr = rClk / rImp;
+  const drop = 1 - ctr / baseCtr;
+  if (drop < CTR_WARN_DROP) return [];
+  const pctTxt = (v) => `${(v * 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
+  const from = spDate(CPA_RECENT_DAYS).split('-').reverse().join('/'), to = spDate(1).split('-').reverse().join('/');
+  return [alert(platform, 'ctr', 'warning', `CTR caiu ${Math.round(drop * 100)}%`,
+    `De ${from} a ${to}: CTR do link de ${pctTxt(ctr)} (${rImp.toLocaleString('pt-BR')} impressões), contra ${pctTxt(baseCtr)} nos ${CPA_BASE_DAYS} dias anteriores. Sinal de criativo cansado ou público saturado: vale trocar ou testar novos anúncios.`,
+    { ctr, baseCtr, drop })];
+}
+
 /* ---------- Integrações desconectadas ----------
  * Usa só o que está salvo no cadastro (e os erros da verificação desta rodada).
  */
@@ -171,7 +194,7 @@ async function checkMeta(account) {
 
   const [daily, campaigns, badAds] = await Promise.all([
     metaService.graphGetAll(`${act}/insights`, {
-      time_range: JSON.stringify({ since: spDate(14), until: spDate(0) }), time_increment: '1', fields: 'spend,actions', limit: '50',
+      time_range: JSON.stringify({ since: spDate(14), until: spDate(0) }), time_increment: '1', fields: 'spend,actions,impressions,inline_link_clicks', limit: '50',
     }).catch(() => []),
     metaService.graphGetAll(`${act}/campaigns`, { fields: 'id', effective_status: '["ACTIVE"]', limit: '100' }, 2).catch(() => null),
     metaService.graphGetAll(`${act}/ads`, {
@@ -236,6 +259,11 @@ async function checkMeta(account) {
 
   // Custo por resultado disparou
   if (resType) out.alerts.push(...cpaSpikeAlert('meta', byDate, resByDate, resultUnit(resType)));
+
+  // CTR do link despencou
+  const imprByDate = {}, clkByDate = {};
+  daily.forEach((r) => { imprByDate[r.date_start] = num(r.impressions); clkByDate[r.date_start] = num(r.inline_link_clicks); });
+  out.alerts.push(...ctrDropAlert('meta', imprByDate, clkByDate));
 
   // Sem veicular
   out.alerts.push(...deliveryAlerts('meta', account, streak, campaigns ? campaigns.length : null, out.alerts));
@@ -470,4 +498,4 @@ async function notifyWhatsApp(fresh) {
   return { sent: false, reason: 'gancho desligado', text };
 }
 
-module.exports = { runAll, list, snooze, checkAccount, parseMoney, balanceAlerts, cpaSpikeAlert, integrationAlerts, whatsappAlertText, notifyWhatsApp };
+module.exports = { runAll, list, snooze, checkAccount, parseMoney, balanceAlerts, cpaSpikeAlert, ctrDropAlert, integrationAlerts, whatsappAlertText, notifyWhatsApp };

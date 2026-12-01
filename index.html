@@ -2717,6 +2717,7 @@
       <div class="g-pane active" id="m-resumo">
         <div class="panel-head" style="margin: 4px 4px 10px;"><h3 style="font-size:15px;">Destaques</h3><span class="panel-head-sub">Gerados automaticamente a partir dos dados do período</span></div>
         <div id="metaHighlights" class="highlights-grid"></div>
+        <div id="metaRanking"></div>
       </div>
 
       <!-- FUNIL -->
@@ -2753,7 +2754,7 @@
         <div class="panel">
           <div class="panel-head"><h3>Públicos (conjuntos de anúncios)</h3><span class="panel-head-sub">Agrupado por segmentação</span></div>
           <table>
-            <thead><tr><th>Conjunto</th><th>Campanha</th><th>Invest.</th><th>CTR</th><th>CPC</th><th>Conv.</th></tr></thead>
+            <thead><tr><th>Conjunto</th><th>Campanha</th><th>Invest.</th><th>CTR</th><th>CPC</th><th>Conv.</th><th>Custo/result.</th></tr></thead>
             <tbody id="publicosTable"></tbody>
           </table>
         </div>
@@ -7539,6 +7540,32 @@
   // Ligado na tela Meta Ads quando o cliente usa "apenas criativos ativos".
   // var (não let): o primeiro desenho da tela roda antes do cadastro dos clientes.
   var metaActiveCreativesOnly = false;
+  // Ranking por custo por resultado (só com dados reais da Meta). Mais barato primeiro;
+  // quem gastou sem nenhum resultado aparece à parte, pra não sumir da conta.
+  function renderMetaRanking(campaigns, sets){
+    const el = document.getElementById('metaRanking');
+    if (!el) return;
+    const camp = campaigns.filter(c => c.n.spend > 0).map(c => ({ name: c.name, sub: c.objective, spend: c.n.spend, conv: c.conv }));
+    const st = sets.filter(x => x.spend > 0).map(x => ({ name: x.set, sub: x.campaign, spend: x.spend, conv: x.conv }));
+    if (!camp.length && !st.length) { el.innerHTML = ''; return; }
+    const block = (title, rows) => {
+      const withRes = rows.filter(r => r.conv > 0).map(r => ({ ...r, cpa: r.spend / r.conv })).sort((a, b) => a.cpa - b.cpa);
+      const none = rows.filter(r => !(r.conv > 0)).sort((a, b) => b.spend - a.spend);
+      if (!withRes.length && !none.length) return '';
+      const tot = withRes.reduce((s, r) => s + r.spend, 0), totC = withRes.reduce((s, r) => s + r.conv, 0);
+      const avg = totC ? tot / totC : 0;
+      const tag = r => !avg || withRes.length < 2 ? '' : r.cpa <= avg * 0.8 ? '<span class="hj-tag good">abaixo da média</span>' : r.cpa >= avg * 1.3 ? '<span class="hj-tag bad">acima da média</span>' : '';
+      return `<div class="panel" style="margin-top:12px;">
+        <div class="panel-head"><div><h3>${title}</h3><div class="panel-head-sub">Do menor para o maior custo por resultado${avg ? ` · média do período ${brl2(avg)}` : ''}</div></div></div>
+        <table><thead><tr><th>#</th><th>Nome</th><th>Invest.</th><th>Resultados</th><th>Custo/result.</th><th></th></tr></thead><tbody>
+        ${withRes.map((r, i) => `<tr><td>${i + 1}</td><td>${escapeHtml(r.name)}<div class="cc-dim" style="font-size:11.5px;">${escapeHtml(r.sub || '')}</div></td><td>${brl2(r.spend)}</td><td>${r.conv.toLocaleString('pt-BR')}</td><td><b>${brl2(r.cpa)}</b></td><td>${tag(r)}</td></tr>`).join('')}
+        ${none.map(r => `<tr><td>–</td><td>${escapeHtml(r.name)}<div class="cc-dim" style="font-size:11.5px;">${escapeHtml(r.sub || '')}</div></td><td>${brl2(r.spend)}</td><td>0</td><td>sem resultado</td><td><span class="hj-tag stop">gastou sem resultado</span></td></tr>`).join('')}
+        </tbody></table></div>`;
+    };
+    el.innerHTML = block('Ranking de campanhas', camp) + block('Ranking de conjuntos de anúncios', st) +
+      '<div class="footnote">Resultado = o resultado principal da campanha na Meta (conversas, cadastros, compras…). Campanhas com objetivos diferentes têm custos diferentes por natureza; compare de preferência campanhas do mesmo objetivo.</div>';
+  }
+
   function renderMetaView(metaCampaigns, real = false){
     const campaignListEl = document.getElementById('campaignList');
     campaignListEl.innerHTML = '';
@@ -7645,6 +7672,7 @@
     displayCampaigns.forEach(c => c.ads.forEach(a => { if (!real || a.n.spend > 0) creativeAds.push({ ...a, campaign: c.name }); }));
     if (!allAds.length) {
       ['metaHighlights','metaFunnel','publicosTable','criativosTable'].forEach(id => document.getElementById(id).innerHTML = '<p class="footnote" style="border:none; padding:0;">Sem dados suficientes ainda.</p>');
+      document.getElementById('metaRanking').innerHTML = '';
       document.getElementById('metaEvoChart').innerHTML = '';
       return;
     }
@@ -7721,9 +7749,10 @@
       const avgCtr = (p.ctrs.reduce((s,v)=>s+v,0) / p.ctrs.length).toFixed(1);
       const avgCpc = (p.cpcs.reduce((s,v)=>s+v,0) / p.cpcs.length).toFixed(2);
       const tr = document.createElement('tr');
-      tr.innerHTML = `<td>${escapeHtml(p.set)}</td><td>${escapeHtml(p.campaign)}</td><td>${brl(p.spend)}</td><td>${avgCtr}%</td><td>${brl2(parseFloat(avgCpc))}</td><td>${p.conv}</td>`;
+      tr.innerHTML = `<td>${escapeHtml(p.set)}</td><td>${escapeHtml(p.campaign)}</td><td>${brl(p.spend)}</td><td>${avgCtr}%</td><td>${brl2(parseFloat(avgCpc))}</td><td>${p.conv}</td><td>${p.conv > 0 ? brl2(p.spend / p.conv) : '—'}</td>`;
       publicosEl.appendChild(tr);
     });
+    renderMetaRanking(real ? metaCampaigns : [], real ? Object.values(publicosMap) : []);
 
     // --- Criativos ---
     const criativosEl = document.getElementById('criativosTable');
@@ -11572,7 +11601,7 @@
     if (hjAlertOrder) hjAlertOrder = stabilizeAlertOrder(hjAlertOrder, naturalTodayAlertItems().map(it => alertItemKey(it.rec.clientId, it.a.id)), clientId);
     if (alertsClientOrder) alertsClientOrder = stabilizeAlertOrder(alertsClientOrder, naturalAlertsViewRecs().map(x => x.rec.clientId), clientId);
   }
-  const ALERT_TYPE_ICON = { balance:'💰', status:'⛔', spendcap:'🧱', rejected:'🚫', nodelivery:'⏸', nocampaign:'💤', billing:'💳', cpa:'📈', integration:'🔌' };
+  const ALERT_TYPE_ICON = { balance:'💰', status:'⛔', spendcap:'🧱', rejected:'🚫', nodelivery:'⏸', nocampaign:'💤', billing:'💳', cpa:'📈', ctr:'📉', integration:'🔌' };
 
   function alertIsSnoozed(rec, a){ const u = (rec.snoozed || {})[a.id]; return u && new Date(u) > new Date(); }
   function openAlerts(rec){ return (rec.alerts || []).filter(a => !alertIsSnoozed(rec, a)); }
