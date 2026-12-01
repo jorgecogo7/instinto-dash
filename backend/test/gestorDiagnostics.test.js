@@ -140,7 +140,8 @@ test('formulário sem acesso: mensagem própria de formulário, com o detalhe da
   const d = await diag.fetchMetaDiagnostics('123', range, g);
   const msg = d.errors['leadForm:f1'];
   assert.ok(msg.startsWith('Não foi possível ler o formulário'), msg);
-  assert.ok(msg.includes('Object with ID f1 does not exist'));
+  assert.ok(msg.includes('A Meta não encontrou esse item'), msg);
+  assert.ok(!/does not exist/.test(msg), 'detalhe em português');
   assert.ok(!/conta de anúncios/.test(msg));
 });
 

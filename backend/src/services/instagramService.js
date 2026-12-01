@@ -45,8 +45,9 @@ async function mapLimit(items, limit, fn) {
 // Motivos de falha de cada consulta (por conta), pra mostrar na tela em vez de engolir.
 const WARN = new Map();
 function warn(igId, what, e) {
-  const msg = `${what}: ${(e && (e.raw || e.message)) || e}`;
-  console.warn(`Instagram ${igId} — ${msg}`);
+  // Na tela vai a frase em português; o texto cru da Meta fica só no log.
+  const msg = `${what}: ${(e && e.message) || e}`;
+  console.warn(`Instagram ${igId} — ${what}: ${(e && (e.raw || e.message)) || e}`);
   const list = WARN.get(igId);
   if (list && !list.includes(msg)) list.push(msg);
 }

@@ -5,6 +5,7 @@ const mockGoogle = require('../data/mockGoogle');
 const cache = require('../lib/cache');
 const period = require('../lib/period');
 const quota = require('../lib/googleQuota');
+const ptBr = require('../lib/ptBr');
 
 // Uma busca pode voltar várias páginas. Cada página é uma operação da cota.
 // Três páginas cobrem dezenas de milhares de linhas; além disso a gente para
@@ -41,7 +42,10 @@ async function getAccessToken() {
     }),
   });
   const json = await res.json();
-  if (!json.access_token) throw new Error('Não foi possível renovar o token do Google: ' + JSON.stringify(json));
+  if (!json.access_token) {
+    console.warn('Google OAuth: falha ao renovar o token:', String(json && (json.error_description || json.error) || '').slice(0, 200));
+    throw new Error(ptBr.googleOauthErrorPt(json));
+  }
   cache.set('google:accessToken', json.access_token, 50 * 60);
   return json.access_token;
 }
@@ -108,7 +112,12 @@ async function searchPages(cleanId, query, accessToken, label) {
         throw err;
       }
       const prefix = label ? `[${label}] ` : '';
-      throw new Error(`Google Ads API: ${prefix}${text}`);
+      // Na tela: frase em português. O texto original do Google fica em err.raw e no log.
+      const err = new Error(`Google Ads: ${prefix}${ptBr.googleErrorPt(json)}`);
+      err.raw = text;
+      err.codes = ptBr.googleErrorCodes(json);
+      console.warn(`Google Ads ${cleanId} ${prefix}${text}`.slice(0, 600));
+      throw err;
     }
     all.push(...(json.results || []));
     pageToken = json.nextPageToken || '';
