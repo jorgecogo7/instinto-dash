@@ -139,9 +139,12 @@ app.post('/api/sync', requireAdminAuth, async (req, res) => {
   }
 });
 
+const RELEASE = '2026-12-01-cs-nps';
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',
+    // Muda a cada entrega: serve para conferir se o deploy da Hostinger já está no ar.
+    versao: RELEASE,
     mockData: config.useMockData,
     loginConfigured: !!(config.auth.username && config.auth.passwordHash),
     aiConfigured: !!config.anthropic.apiKey,
@@ -150,6 +153,8 @@ app.get('/api/health', (req, res) => {
 
 // Rota que não existe: resposta em português (o padrão do Express é "Cannot GET ...").
 app.use('/api', (req, res) => res.status(404).json({ error: 'Endereço não encontrado no Sistema.' }));
+// Qualquer outro endereço (fora de /api): também em português.
+app.use((req, res) => res.status(404).json({ error: 'Endereço não encontrado no Sistema.' }));
 
 app.use((err, req, res, next) => {
   // Erros do leitor de JSON do Express vêm em inglês; devolve em português.
