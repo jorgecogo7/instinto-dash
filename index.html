@@ -2526,11 +2526,12 @@
 
     <section class="nav-group" data-group="agencia-gestao" style="--g:var(--blue)">
       <button type="button" class="nav-group-btn" onclick="sbToggleGroup('agencia-gestao')" aria-expanded="false">
-        <span class="nav-dot"></span><span class="nav-group-label">Gestão</span><span class="nav-group-count">4</span>
+        <span class="nav-dot"></span><span class="nav-group-label">Gestão</span><span class="nav-group-count">5</span>
         <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
       </button>
       <nav class="nav">
         <div class="nav-item" data-view="clients" data-tip="Clientes"><span class="nav-tile" aria-hidden="true">👥</span><span class="nav-label">Clientes</span></div>
+        <div class="nav-item" data-view="cs" data-tip="Customer Success"><span class="nav-tile" aria-hidden="true">💚</span><span class="nav-label">Customer Success</span></div>
         <div class="nav-item" data-view="crm" data-tip="Captação &amp; CRM"><span class="nav-tile" aria-hidden="true">🧲</span><span class="nav-label">Captação &amp; CRM</span></div>
         <div class="nav-item" data-view="forms" data-tip="Formulários"><span class="nav-tile" aria-hidden="true">📝</span><span class="nav-label">Formulários</span></div>
         <div class="nav-item" data-view="reports" data-tip="Relatórios"><span class="nav-tile" aria-hidden="true">📨</span><span class="nav-label">Relatórios</span></div>
@@ -2664,6 +2665,52 @@
         <div class="footnote" id="hjFoot">Compara dias completos (até ontem) com o mesmo número de dias logo antes. Resultados = resultados da Meta (conversas, leads, compras…) + conversões do Google Ads. "Piorou" = custo por resultado subiu ou resultados caíram 15% ou mais.</div>
       </div>
     </section>
+
+    <!-- ================= CUSTOMER SUCCESS ================= -->
+    <section class="view" id="view-cs">
+      <div class="topbar">
+        <div>
+          <h1>Customer Success</h1>
+          <p id="csSub">Saúde de cada conta e NPS dos clientes</p>
+        </div>
+        <div class="topbar-right">
+          <button type="button" class="btn-add" onclick="csOpenNps()">+ Registrar NPS</button>
+          <button type="button" class="btn-add" id="csRefreshBtn" onclick="loadCs(true)">↻ Atualizar</button>
+        </div>
+      </div>
+      <div class="hj-summary" id="csSummary"></div>
+      <div class="panel">
+        <div class="panel-head"><div><h3>Saúde das contas</h3><div class="panel-head-sub">Quem está em risco aparece primeiro · clique num cliente pra abrir o painel dele</div></div></div>
+        <div id="csList"><div class="footnote" style="border:none; padding:8px 0;">Carregando…</div></div>
+        <div class="footnote">A saúde começa em 100 e perde pontos por: alerta crítico aberto (−30, até −45), aviso aberto (−10, até −20), resultados piorando nos últimos 7 dias contra os 7 anteriores (−20, ou −30 se parou), dados que não carregaram (−10), follow-up atrasado no CRM (−10), 3 ou mais leads novos sem abrir (−10) e último NPS detrator, de 0 a 6 (−25) ou neutro, 7 ou 8 (−5). 75 ou mais = Boa, 50 a 74 = Atenção, abaixo de 50 = Risco. Só usa dados reais do sistema.</div>
+      </div>
+      <div class="panel" style="margin-top:16px;">
+        <div class="panel-head"><div><h3>NPS</h3><div class="panel-head-sub">Nota de 0 a 10 que o cliente deu para a Instinto Digital ("De 0 a 10, quanto você indicaria a Instinto Digital?"). O NPS usa a última nota de cada cliente.</div></div></div>
+        <div id="csNps"></div>
+      </div>
+    </section>
+
+    <!-- Registrar NPS -->
+    <div class="drawer-overlay" id="csNpsModal" onclick="if(event.target===this) ccCloseModal('csNpsModal')">
+      <div class="modal-box" style="width:440px;">
+        <div class="modal-head"><h3>Registrar NPS</h3><button type="button" class="modal-close" onclick="ccCloseModal('csNpsModal')">✕</button></div>
+        <div id="csNpsError" class="modal-error" style="display:none;"></div>
+        <form onsubmit="csSaveNps(event)">
+          <label class="modal-label">Cliente</label>
+          <select class="modal-input" id="csNpsClient"></select>
+          <div class="modal-row">
+            <div><label class="modal-label">Nota (0 a 10)</label><input class="modal-input" id="csNpsScore" type="number" min="0" max="10" step="1" required></div>
+            <div><label class="modal-label">Data da resposta</label><input class="modal-input" id="csNpsDate" type="date"></div>
+          </div>
+          <label class="modal-label">Comentário do cliente (opcional)</label>
+          <textarea class="modal-input" id="csNpsComment" rows="3" maxlength="1000" placeholder="O que ele disse ao dar a nota"></textarea>
+          <div class="modal-actions">
+            <button type="button" class="btn-cancel" onclick="ccCloseModal('csNpsModal')">Cancelar</button>
+            <button type="submit" class="btn-add" id="csNpsSave">Salvar</button>
+          </div>
+        </form>
+      </div>
+    </div>
 
     <!-- ================= META ADS ================= -->
     <section class="view" id="view-meta">
@@ -4432,6 +4479,7 @@
       document.getElementById('view-' + item.dataset.view).classList.add('active');
       if (item.dataset.view === 'reports') loadReports();
       if (item.dataset.view === 'today') loadToday();
+      if (item.dataset.view === 'cs') loadCs();
       if (item.dataset.view === 'connections') loadIntegrationHealth(false);
       if (item.dataset.view === 'alerts') { renderAlertsView(); loadAlerts(); }
       if (item.dataset.view === 'forms') { document.getElementById('fmEditMode').style.display === 'none' && loadForms(); }
@@ -6790,7 +6838,7 @@
   // Segurança: o hash só escolhe entre telas que o login atual já pode ver. Cliente e link
   // público (?share=) nunca usam "c" e só aceitam as abas liberadas para eles.
   const NAV_PERIOD_KEY = 'instintoDashPeriodo';
-  const NAV_AGENCY_VIEWS = ['today', 'overview', 'alerts', 'meta', 'google', 'instagram', 'connections', 'clients', 'crm', 'forms', 'reports'];
+  const NAV_AGENCY_VIEWS = ['today', 'overview', 'alerts', 'meta', 'google', 'instagram', 'connections', 'clients', 'cs', 'crm', 'forms', 'reports'];
   const NAV_CLIENT_TABS = ['overview', 'social', 'insights', 'contract', 'history', 'integrations', 'access', 'reports', 'campaigns', 'analysis',
     'forms', 'crm', 'crm-conversas', 'crm-contatos', 'crm-etiquetas', 'crm-relatorios'];
   const NAV_PRESETS = [7, 14, 30, 90];
@@ -7288,6 +7336,131 @@
     if (score >= HJ_THRESHOLD) return { score, tag: 'bad', label: 'Piorou' };
     if (Math.max(...parts.map(v => -v)) >= HJ_THRESHOLD && score <= 0) return { score, tag: 'good', label: 'Melhorou' };
     return { score, tag: '', label: 'Estável' };
+  }
+
+  /* ---------- Customer Success: saúde das contas + NPS ---------- */
+  let csNpsData = null, csCrm = null, csSeq = 0;
+  async function csFetchJson(path){
+    const res = await fetch(`${API_BASE_URL}${path}`, { headers: authHeaders() });
+    if (res.status === 401) { logout(); throw new Error('Sessão expirada.'); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Erro ${res.status} no servidor`);
+    return data;
+  }
+  async function loadCs(force){
+    if (CLIENT_MODE || PUBLIC_TOKEN) return;
+    const seq = ++csSeq;
+    const btn = document.getElementById('csRefreshBtn'); if (btn) btn.disabled = true;
+    document.getElementById('csSub').textContent = 'Carregando dados das contas…';
+    const jobs = [
+      csFetchJson('/api/cs/nps').then(d => { csNpsData = d; }).catch(e => { csNpsData = { error: e.message }; }),
+      csFetchJson('/api/crm-overview').then(d => { csCrm = d.clients || []; }).catch(() => { csCrm = []; }),
+      (!ALERTS || force) ? loadAlerts() : Promise.resolve(),
+    ];
+    // Resultados 7 dias vs 7 anteriores: os mesmos da tela Hoje.
+    const hj = document.getElementById('hjRange');
+    if (!hjLast || force || (hj && hj.value !== '7')) { if (hj) hj.value = '7'; jobs.push(loadToday(!!force)); }
+    await Promise.all(jobs);
+    if (btn) btn.disabled = false;
+    if (seq !== csSeq) return;
+    renderCs();
+  }
+  function csHealthOf(a){
+    let score = 100; const why = [];
+    const rec = ALERTS ? ALERTS.clients.find(c => c.clientId === a.id) : null;
+    const al = rec ? openAlerts(rec) : [];
+    const crit = al.filter(x => x.severity === 'critical').length, warn = al.length - crit;
+    if (crit) { score -= Math.min(45, crit * 30); why.push(`${crit} alerta${crit > 1 ? 's' : ''} crítico${crit > 1 ? 's' : ''}`); }
+    if (warn) { score -= Math.min(20, warn * 10); why.push(`${warn} aviso${warn > 1 ? 's' : ''}`); }
+    const row = hjLast ? hjLast.rows.find(r => r.a.id === a.id) : null;
+    if (row) {
+      if (row.cls.tag === 'stop') { score -= 30; why.push(row.cls.label.toLowerCase()); }
+      else if (row.cls.tag === 'bad') { score -= 20; why.push('resultados piorando'); }
+      else if (row.kind === 'error') { score -= 10; why.push('dados não carregaram'); }
+    }
+    const crm = (csCrm || []).find(c => c.clientId === a.id);
+    if (crm && crm.overdueTasks) { score -= 10; why.push(`${crm.overdueTasks} follow-up${crm.overdueTasks > 1 ? 's' : ''} atrasado${crm.overdueTasks > 1 ? 's' : ''}`); }
+    if (crm && crm.newLeads >= 3) { score -= 10; why.push(`${crm.newLeads} leads sem abrir`); }
+    const hist = (csNpsData && csNpsData.clients && csNpsData.clients[a.id]) || [];
+    const last = hist[0] || null;
+    if (last && last.score <= 6) { score -= 25; why.push(`NPS ${last.score}`); }
+    else if (last && last.score <= 8) { score -= 5; why.push(`NPS ${last.score}`); }
+    score = Math.max(0, score);
+    const level = score >= 75 ? { tag: 'good', label: 'Boa' } : score >= 50 ? { tag: '', label: 'Atenção' } : { tag: 'stop', label: 'Risco' };
+    return { a, score, why, level, row, crm, last, al };
+  }
+  function csNpsTag(score){
+    const cls = score >= 9 ? 'good' : score >= 7 ? '' : 'bad';
+    return `<span class="hj-tag ${cls}">${score}</span>`;
+  }
+  function csDaysAgo(day){
+    if (!day) return '';
+    const d = Math.floor((Date.now() - new Date(`${day}T12:00:00`)) / 864e5);
+    return d <= 0 ? 'hoje' : d === 1 ? 'ontem' : `há ${d} dias`;
+  }
+  function renderCs(){
+    const accounts = ovActiveAccounts();
+    const rows = accounts.map(csHealthOf).sort((x, y) => x.score - y.score || x.a.name.localeCompare(y.a.name, 'pt-BR'));
+    const n = t => rows.filter(r => r.level.label === t).length;
+    document.getElementById('csSub').textContent = `${accounts.length} cliente${accounts.length === 1 ? '' : 's'} ativo${accounts.length === 1 ? '' : 's'}${ALERTS && ALERTS.checkedAt ? ` · alertas conferidos ${sinceText(ALERTS.checkedAt)}` : ''}`;
+    const nd = csNpsData && !csNpsData.error ? csNpsData : null;
+    document.getElementById('csSummary').innerHTML =
+      `<span class="hj-chip${n('Risco') ? ' bad' : ''}"><b>${n('Risco')}</b> em risco</span>` +
+      `<span class="hj-chip"><b>${n('Atenção')}</b> pedem atenção</span>` +
+      `<span class="hj-chip${n('Boa') ? ' good' : ''}"><b>${n('Boa')}</b> saudáve${n('Boa') === 1 ? 'l' : 'is'}</span>` +
+      (nd && nd.nps != null ? `<span class="hj-chip"><b>NPS ${nd.nps}</b> · ${nd.answered === 1 ? '1 cliente respondeu' : `${nd.answered} clientes responderam`}</span>` : '');
+    const list = document.getElementById('csList');
+    if (!rows.length) { list.innerHTML = '<div class="footnote" style="border:none; padding:8px 0;">Nenhum cliente ativo cadastrado.</div>'; }
+    else list.innerHTML = `<table><thead><tr><th>Cliente</th><th>Saúde</th><th>Por quê</th><th>Resultados (7d)</th><th>CRM</th><th>Último NPS</th></tr></thead><tbody>${rows.map(r => {
+      const res = r.row && r.row.kind === 'ok' ? `${convFmt(r.row.cur.conv)}${hjDeltaHtml(r.row.cur.conv, r.row.prev.conv)}` : r.row && r.row.kind === 'none' ? '<span class="cc-dim">sem anúncios</span>' : '—';
+      const crm = r.crm ? [r.crm.newLeads ? `🔔 ${r.crm.newLeads}` : '', r.crm.overdueTasks ? `<span style="color:var(--red)">⏰ ${r.crm.overdueTasks}</span>` : ''].filter(Boolean).join(' ') || '<span class="cc-dim">em dia</span>' : '<span class="cc-dim">sem CRM</span>';
+      const last = r.last ? `${csNpsTag(r.last.score)} <span class="cc-dim">${escapeHtml(csDaysAgo(r.last.date))}</span>` : '<span class="cc-dim">sem NPS</span>';
+      return `<tr style="cursor:pointer;" onclick="openClientDetail('${escapeAttr(r.a.id)}')"><td><b>${escapeHtml(r.a.name)}</b></td><td><span class="hj-tag ${r.level.tag}">${r.level.label} · ${r.score}</span></td><td>${r.why.length ? escapeHtml(r.why.join(' · ')) : '<span class="cc-dim">nada a apontar</span>'}</td><td>${res}</td><td>${crm}</td><td>${last}</td></tr>`;
+    }).join('')}</tbody></table>`;
+    // NPS
+    const el = document.getElementById('csNps');
+    if (csNpsData && csNpsData.error) { el.innerHTML = `<div class="footnote" style="border:none;">⚠ ${escapeHtml(csNpsData.error)}</div>`; return; }
+    const names = Object.fromEntries(Object.values(rawAccountsById).map(a => [a.id, a.name]));
+    const all = Object.values((nd && nd.clients) || {}).flat().filter(x => names[x.clientId]).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    if (!all.length) { el.innerHTML = '<div class="footnote" style="border:none; padding:4px 0;">Nenhuma nota registrada ainda. Pergunte ao cliente "De 0 a 10, quanto você indicaria a Instinto Digital para um amigo?" e registre a resposta em "+ Registrar NPS".</div>'; return; }
+    el.innerHTML = `<div class="cc-qual" style="margin-bottom:12px;"><div><b>${nd.nps}</b><span>NPS</span></div><div><b style="color:var(--green)">${nd.promoters}</b><span>Promotores (9-10)</span></div><div><b>${nd.passives}</b><span>Neutros (7-8)</span></div><div><b style="color:var(--red)">${nd.detractors}</b><span>Detratores (0-6)</span></div></div>
+      <table><thead><tr><th>Data</th><th>Cliente</th><th>Nota</th><th>Comentário</th><th></th></tr></thead><tbody>${all.slice(0, 100).map(x => `<tr><td>${escapeHtml(dateBr(x.date))}</td><td>${escapeHtml(names[x.clientId])}</td><td>${csNpsTag(x.score)}</td><td>${escapeHtml(x.comment || '')}</td><td><button type="button" class="btn-cancel" onclick="csDeleteNps('${escapeAttr(x.clientId)}','${escapeAttr(x.id)}')" title="Excluir este registro">Excluir</button></td></tr>`).join('')}</tbody></table>`;
+  }
+  function csOpenNps(){
+    const sel = document.getElementById('csNpsClient');
+    sel.innerHTML = ovActiveAccounts().map(a => `<option value="${escapeAttr(a.id)}">${escapeHtml(a.name)}</option>`).join('');
+    document.getElementById('csNpsScore').value = '';
+    document.getElementById('csNpsDate').value = new Date(Date.now() - 3 * 36e5).toISOString().slice(0, 10);
+    document.getElementById('csNpsComment').value = '';
+    ccMsgEl('csNpsError', '');
+    ccOpenModal('csNpsModal');
+  }
+  async function csSaveNps(ev){
+    ev.preventDefault();
+    const clientId = document.getElementById('csNpsClient').value;
+    const score = Number(document.getElementById('csNpsScore').value);
+    if (!clientId) return ccMsgEl('csNpsError', 'Escolha o cliente.');
+    if (!Number.isInteger(score) || score < 0 || score > 10) return ccMsgEl('csNpsError', 'A nota precisa ser de 0 a 10.');
+    const btn = document.getElementById('csNpsSave'); btn.disabled = true;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/cs/${encodeURIComponent(clientId)}/nps`, { method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ score, date: document.getElementById('csNpsDate').value, comment: document.getElementById('csNpsComment').value.trim() }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Erro ${res.status} no servidor`);
+      ccCloseModal('csNpsModal');
+      csNpsData = await csFetchJson('/api/cs/nps').catch(e => ({ error: e.message }));
+      renderCs();
+    } catch (e) { ccMsgEl('csNpsError', e.message); }
+    finally { btn.disabled = false; }
+  }
+  async function csDeleteNps(clientId, id){
+    if (!confirm('Excluir este registro de NPS?')) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/cs/${encodeURIComponent(clientId)}/nps/${encodeURIComponent(id)}`, { method: 'DELETE', headers: authHeaders() });
+      if (!res.ok && res.status !== 204) { const d = await res.json().catch(() => ({})); throw new Error(d.error || `Erro ${res.status} no servidor`); }
+      csNpsData = await csFetchJson('/api/cs/nps').catch(e => ({ error: e.message }));
+      renderCs();
+    } catch (e) { alert(e.message); }
   }
 
   // CRM na tela Hoje: leads novos que ninguém abriu e follow-ups atrasados, por cliente.

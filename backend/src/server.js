@@ -120,6 +120,8 @@ app.use('/api/ad-status/:clientId', requireAdminAuth, adStatusRoutes);
 app.use('/api/gtm', requireAdminAuth, gtmRoutes.adminRouter);
 // Análise do gestor: só a agência (login de cliente recebe 403).
 app.use('/api/analyses', requireAdminAuth, gestorRoutes.adminRouter);
+// Customer Success (NPS): só a agência.
+app.use('/api/cs', requireAdminAuth, require('./routes/cs'));
 app.use('/api/gestor-access', requireAdminAuth, gestorRoutes.keysRouter);
 // API dos gestores (IA): chave própria, só ler métricas e gravar análises.
 app.use('/api/gestor', gestorRoutes.machineRouter);

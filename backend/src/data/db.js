@@ -351,4 +351,22 @@ function ensureGoogleCacheTable() {
   return googleCacheReady;
 }
 
-module.exports = { ensureGestorTables, getPool, ensureTable, ensureLeadsTable, ensureContractsTable, ensureFormsTables, ensureReportsTable, ensureHealthTable, ensureCrmTables, ensureCampaignTables, ensureAdStatusLogTable, ensureGtmLogTable, ensureGoogleCacheTable };
+// NPS dos clientes (Customer Success). Tabela nova, só adiciona: não mexe em nada que já existe.
+// SÓ a agência lê e grava; nenhuma rota de cliente, link público ou relatório consulta.
+let npsReady = null;
+function ensureNpsTable() {
+  if (!npsReady) {
+    npsReady = getPool().query(`
+      CREATE TABLE IF NOT EXISTS cs_nps (
+        id VARCHAR(191) PRIMARY KEY,
+        client_id VARCHAR(191) NOT NULL,
+        answered_at DATE NOT NULL,
+        data JSON NOT NULL,
+        INDEX idx_cs_nps_client (client_id, answered_at)
+      )
+    `);
+  }
+  return npsReady;
+}
+
+module.exports = { ensureNpsTable, ensureGestorTables, getPool, ensureTable, ensureLeadsTable, ensureContractsTable, ensureFormsTables, ensureReportsTable, ensureHealthTable, ensureCrmTables, ensureCampaignTables, ensureAdStatusLogTable, ensureGtmLogTable, ensureGoogleCacheTable };
