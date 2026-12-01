@@ -118,7 +118,7 @@ async function receiveInbound(clientId, { from, profileName, text, type, waId, a
     deal = {
       id: uid(), clientId, funnelId: funnel.id, contactId: contact.id,
       name: contact.name, phone: contact.phone, email: null, company: null,
-      source: 'whatsapp', sourceDetail: 'WhatsApp', value: null, owner: null, tags: [], notes: null,
+      source: 'whatsapp', sourceDetail: 'WhatsApp', unseen: true, value: null, owner: null, tags: [], notes: null,
       attribution: contact.attribution || null,
       stageId: funnel.stages[0].id, stageChangedAt: ts, createdAt: ts, updatedAt: ts, history: [],
     };

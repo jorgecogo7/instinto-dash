@@ -62,6 +62,12 @@ function buildRouter(resolve, { admin }) {
   router.post('/deals/:dealId/comments', wrap(async (req, res) => {
     res.status(201).json(await crm.addComment(cid(req), req.params.dealId, req.body && req.body.text, req.crmActor));
   }));
+  /* ---- Tarefas (follow-up) e leads novos ---- */
+  router.post('/deals/:dealId/tasks', wrap(async (req, res) => res.status(201).json(await crm.addTask(cid(req), req.params.dealId, req.body, req.crmActor))));
+  router.patch('/deals/:dealId/tasks/:taskId', wrap(async (req, res) => res.json(await crm.updateTask(cid(req), req.params.dealId, req.params.taskId, req.body, req.crmActor))));
+  router.delete('/deals/:dealId/tasks/:taskId', wrap(async (req, res) => res.json(await crm.removeTask(cid(req), req.params.dealId, req.params.taskId))));
+  router.post('/deals/:dealId/seen', wrap(async (req, res) => res.json(await crm.markSeen(cid(req), req.params.dealId))));
+  router.post('/seen-all', wrap(async (req, res) => res.json(await crm.markAllSeen(cid(req)))));
   router.delete('/deals/:dealId', wrap(async (req, res) => {
     await crm.removeDeal(cid(req), req.params.dealId);
     res.status(204).end();
@@ -156,4 +162,18 @@ const clientRouter = buildRouter(async (req) => {
   return { clientId: req.client.id, actor: { role: 'client', name: req.client.clientAuth?.username || req.client.name } };
 }, { admin: false });
 
-module.exports = { adminRouter, clientRouter };
+// Agência: leads novos e tarefas de todos os clientes (tela Hoje). Só leitura.
+const overviewRouter = express.Router();
+overviewRouter.get('/', async (req, res) => {
+  try {
+    const accounts = (await accountsStore.getAll()).filter((a) => a.status !== 'inativo');
+    const names = new Map(accounts.map((a) => [a.id, a.name]));
+    const rows = await crm.overview(accounts.map((a) => a.id));
+    res.json({ clients: rows.map((r) => ({ ...r, name: names.get(r.clientId) || r.clientId })) });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Não foi possível montar o resumo do CRM agora.' });
+  }
+});
+
+module.exports = { adminRouter, clientRouter, overviewRouter };

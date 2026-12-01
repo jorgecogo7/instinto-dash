@@ -24,6 +24,20 @@ const DEFAULT_TAGS = [
   { id: 'qualificado', name: 'Qualificado', color: 'green', meaning: 'qualified', system: true },
   { id: 'desqualificado', name: 'Desqualificado', color: 'red', meaning: 'disqualified', system: true },
 ];
+// Motivos de perda (lista curta, pra virar relatório).
+const LOST_REASONS = [
+  { id: 'preco', label: 'Preço' },
+  { id: 'sem_retorno', label: 'Não respondeu' },
+  { id: 'sem_interesse', label: 'Sem interesse' },
+  { id: 'concorrente', label: 'Fechou com concorrente' },
+  { id: 'sem_verba', label: 'Sem orçamento agora' },
+  { id: 'fora_perfil', label: 'Fora do perfil' },
+  { id: 'outro', label: 'Outro motivo' },
+];
+const LOST_IDS = LOST_REASONS.map((r) => r.id);
+const MAX_TASKS = 50;
+// Origens automáticas: o lead chega sozinho e fica marcado como "novo" até alguém abrir.
+const AUTO_SOURCES = ['form', 'instant_form', 'whatsapp'];
 const MAX_STAGES = 12;
 const MAX_FUNNELS = 10;
 const MAX_TAGS = 100;
@@ -262,7 +276,47 @@ function cleanFields(input, { creating }) {
   if (has('owner')) out.owner = str(b.owner, 80) || null;
   if (has('tags')) out.tags = cleanTagNames(b.tags);
   if (has('notes')) out.notes = str(b.notes, 5000) || null;
+  if (has('productInterest')) out.productInterest = str(b.productInterest, 120) || null;
+  if (has('city')) out.city = str(b.city, 80) || null;
+  if (has('neighborhood')) out.neighborhood = str(b.neighborhood, 80) || null;
+  if (has('saleValue')) out.saleValue = parseValue(b.saleValue);
+  if (has('saleDate')) out.saleDate = cleanDay(b.saleDate, 'da venda');
+  if (has('lostReason')) {
+    const r = str(b.lostReason, 40) || null;
+    if (r && !LOST_IDS.includes(r)) throw new CrmError(400, 'Motivo de perda inválido.');
+    out.lostReason = r;
+  }
+  if (has('lostReasonDetail')) out.lostReasonDetail = str(b.lostReasonDetail, 300) || null;
+  if (has('consent')) out.consent = cleanConsent(b.consent);
   return out;
+}
+
+// Data no formato AAAA-MM-DD (ou vazio).
+function cleanDay(v, label) {
+  const d = str(v, 10);
+  if (!d) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(`${d}T12:00:00Z`))) throw new CrmError(400, `Data ${label} inválida.`);
+  return d;
+}
+
+// Consentimento (LGPD): sim/não, de onde veio e quando foi registrado.
+function cleanConsent(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const given = typeof v === 'object' ? !!v.given : v === true || v === 'true' || v === 'sim';
+  const source = typeof v === 'object' ? str(v.source, 160) || null : null;
+  return { given, source: source || 'Registrado manualmente', at: nowIso() };
+}
+
+function lostLabel(id) { return (LOST_REASONS.find((r) => r.id === id) || {}).label || null; }
+
+// Hoje no fuso de São Paulo (AAAA-MM-DD).
+function todaySP() { return period.todaySP(new Date()); }
+
+// Próxima tarefa em aberto (a "próxima ação" do negócio).
+function nextTaskOf(deal) {
+  const open = (deal.tasks || []).filter((t) => !t.done);
+  open.sort((a, b) => String(a.dueAt || '9999').localeCompare(String(b.dueAt || '9999')));
+  return open[0] || null;
 }
 
 function pushHistory(deal, entry) {
@@ -302,9 +356,11 @@ async function getBoard(clientId) {
     if (c) { d.conversationId = c.id; d.unread = c.unread || 0; }
     const person = d.contactId && contactById.get(d.contactId);
     d.origin = attribution.present((person && person.attribution) || d.attribution, catalog);
+    d.nextTask = nextTaskOf(d);
   });
+  const newCount = deals.filter((d) => d.unseen).length;
   // "pipeline.stages" mantido para compatibilidade: são as etapas do primeiro funil.
-  return { pipeline: { ...pipeline, stages: pipeline.funnels[0].stages }, deals, tags: settings.tags };
+  return { pipeline: { ...pipeline, stages: pipeline.funnels[0].stages }, deals, tags: settings.tags, newCount, lostReasons: LOST_REASONS };
 }
 
 // Acha (pelo telefone ou e-mail) ou cria o contato de um negócio.
@@ -383,17 +439,38 @@ async function updateDeal(clientId, id, input, actor) {
     if (targetStage === undefined || !nf.stages.some((s) => s.id === targetStage)) targetStage = nf.stages[0].id;
     if (targetStage === deal.stageId) deal.stageId = null;
   }
+  let movedStage = false;
   if (targetStage !== undefined && targetStage !== deal.stageId) {
-    if (!funnel.stages.some((s) => s.id === targetStage)) throw new CrmError(400, 'Etapa inválida.');
+    movedStage = true;
+    const target = funnel.stages.find((s) => s.id === targetStage);
+    if (!target) throw new CrmError(400, 'Etapa inválida.');
+    let extra = '';
+    if (target.kind === 'won') {
+      // Venda: guarda a data (hoje, se não veio) e o valor vendido (o valor do negócio, se não veio).
+      if (!deal.saleDate) deal.saleDate = todaySP();
+      if (deal.saleValue == null && deal.value != null) deal.saleValue = deal.value;
+      if (deal.saleValue != null) extra = ` · venda de R$ ${deal.saleValue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`;
+    } else if (target.kind === 'lost') {
+      const why = lostLabel(deal.lostReason);
+      if (why) extra = ` · motivo: ${why}${deal.lostReasonDetail ? ` (${deal.lostReasonDetail})` : ''}`;
+    } else {
+      // Voltou para uma etapa em aberto: some o motivo de perda.
+      if (deal.lostReason) { deal.lostReason = null; deal.lostReasonDetail = null; }
+    }
     pushHistory(deal, {
       type: 'stage', by: actor, from: deal.stageId, to: targetStage,
-      text: deal.stageId ? `Movido de "${stageName(pipeline, deal.stageId)}" para "${stageName(pipeline, targetStage)}"` : `Entrou em "${stageName(pipeline, targetStage)}"`,
+      text: (deal.stageId ? `Movido de "${stageName(pipeline, deal.stageId)}" para "${stageName(pipeline, targetStage)}"` : `Entrou em "${stageName(pipeline, targetStage)}"`) + extra,
     });
     deal.stageId = targetStage;
     deal.stageChangedAt = nowIso();
   }
-  const labels = { name: 'nome', phone: 'telefone', email: 'e-mail', company: 'empresa', source: 'origem', sourceDetail: 'detalhe da origem', value: 'valor', owner: 'responsável', tags: 'etiquetas', notes: 'notas' };
-  if (changed.length) pushHistory(deal, { type: 'edit', by: actor, text: `Editou ${changed.map((k) => labels[k] || k).join(', ')}` });
+  if (deal.unseen) deal.unseen = false;
+  const labels = { name: 'nome', phone: 'telefone', email: 'e-mail', company: 'empresa', source: 'origem', sourceDetail: 'detalhe da origem', value: 'valor', owner: 'responsável', tags: 'etiquetas', notes: 'notas',
+    productInterest: 'produto de interesse', city: 'cidade', neighborhood: 'bairro', saleValue: 'valor da venda', saleDate: 'data da venda',
+    lostReason: 'motivo da perda', lostReasonDetail: 'detalhe do motivo', consent: 'consentimento (LGPD)' };
+  // Motivo e venda que vieram junto com a mudança de etapa já aparecem no texto da etapa.
+  const shown = movedStage ? changed.filter((k) => !['lostReason', 'lostReasonDetail', 'saleValue', 'saleDate'].includes(k)) : changed;
+  if (shown.length) pushHistory(deal, { type: 'edit', by: actor, text: `Editou ${shown.map((k) => labels[k] || k).join(', ')}` });
   if (!deal.contactId && (deal.phone || deal.email)) {
     const c = await upsertContactFor(clientId, deal);
     if (c) deal.contactId = c.id;
@@ -412,6 +489,115 @@ async function addComment(clientId, id, text, actor) {
   deal.updatedAt = nowIso();
   await crmStore.saveDeal(clientId, deal);
   return deal;
+}
+
+/* ===================== Tarefas (follow-up) ===================== */
+
+function cleanDue(v) {
+  const s = str(v, 40);
+  if (!s) return null;
+  const t = Date.parse(s);
+  if (Number.isNaN(t)) throw new CrmError(400, 'Data da tarefa inválida.');
+  return new Date(t).toISOString();
+}
+
+async function addTask(clientId, id, input, actor) {
+  const b = input || {};
+  const text = str(b.text, 200);
+  if (!text) throw new CrmError(400, 'Escreva o que precisa ser feito.');
+  const deal = await crmStore.getDeal(clientId, id);
+  if (!deal) throw new CrmError(404, 'Lead não encontrado.');
+  deal.tasks = Array.isArray(deal.tasks) ? deal.tasks : [];
+  if (deal.tasks.filter((t) => !t.done).length >= MAX_TASKS) throw new CrmError(400, 'Muitas tarefas em aberto neste negócio.');
+  const task = { id: `t_${uid(4)}`, text, dueAt: cleanDue(b.dueAt), done: false, doneAt: null, createdAt: nowIso(), by: actor && actor.name ? actor.name : null };
+  deal.tasks.push(task);
+  deal.tasks = deal.tasks.slice(-MAX_TASKS * 2);
+  const when = task.dueAt ? ` para ${new Date(task.dueAt).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })}` : '';
+  pushHistory(deal, { type: 'task', by: actor, text: `Nova tarefa: ${text}${when}` });
+  deal.updatedAt = nowIso();
+  await crmStore.saveDeal(clientId, deal);
+  return { ...deal, nextTask: nextTaskOf(deal) };
+}
+
+async function updateTask(clientId, id, taskId, input, actor) {
+  const b = input || {};
+  const deal = await crmStore.getDeal(clientId, id);
+  if (!deal) throw new CrmError(404, 'Lead não encontrado.');
+  const task = (deal.tasks || []).find((t) => t.id === taskId);
+  if (!task) throw new CrmError(404, 'Tarefa não encontrada.');
+  if (b.text !== undefined) { const t = str(b.text, 200); if (!t) throw new CrmError(400, 'Escreva o que precisa ser feito.'); task.text = t; }
+  if (b.dueAt !== undefined) task.dueAt = cleanDue(b.dueAt);
+  if (b.done !== undefined && !!b.done !== task.done) {
+    task.done = !!b.done;
+    task.doneAt = task.done ? nowIso() : null;
+    pushHistory(deal, { type: 'task', by: actor, text: task.done ? `Concluiu a tarefa: ${task.text}` : `Reabriu a tarefa: ${task.text}` });
+  }
+  deal.updatedAt = nowIso();
+  await crmStore.saveDeal(clientId, deal);
+  return { ...deal, nextTask: nextTaskOf(deal) };
+}
+
+async function removeTask(clientId, id, taskId) {
+  const deal = await crmStore.getDeal(clientId, id);
+  if (!deal) throw new CrmError(404, 'Lead não encontrado.');
+  const before = (deal.tasks || []).length;
+  deal.tasks = (deal.tasks || []).filter((t) => t.id !== taskId);
+  if (deal.tasks.length === before) throw new CrmError(404, 'Tarefa não encontrada.');
+  deal.updatedAt = nowIso();
+  await crmStore.saveDeal(clientId, deal);
+  return { ...deal, nextTask: nextTaskOf(deal) };
+}
+
+/* ===================== Leads novos (aviso no painel) ===================== */
+
+async function markSeen(clientId, id) {
+  const deal = await crmStore.getDeal(clientId, id);
+  if (!deal) throw new CrmError(404, 'Lead não encontrado.');
+  if (deal.unseen) { deal.unseen = false; await crmStore.saveDeal(clientId, deal); }
+  return { ok: true };
+}
+
+async function markAllSeen(clientId) {
+  const deals = await crmStore.listDeals(clientId);
+  let n = 0;
+  for (const d of deals) {
+    if (!d.unseen) continue;
+    d.unseen = false;
+    await crmStore.saveDeal(clientId, d);
+    n += 1;
+  }
+  return { ok: true, marked: n };
+}
+
+// Resumo para a agência: leads novos e tarefas vencidas/de hoje, por cliente.
+function summaryOf(deals, now = new Date()) {
+  const today = period.todaySP(now);
+  let newLeads = 0; let overdue = 0; let dueToday = 0; let lastLeadAt = null;
+  deals.forEach((d) => {
+    if (d.unseen) newLeads += 1;
+    if (!lastLeadAt || String(d.createdAt) > lastLeadAt) lastLeadAt = d.createdAt;
+    (d.tasks || []).forEach((t) => {
+      if (t.done || !t.dueAt) return;
+      const day = period.todaySP(new Date(t.dueAt));
+      if (new Date(t.dueAt) < now && day < today) overdue += 1;
+      else if (day === today) { if (new Date(t.dueAt) < now) overdue += 1; else dueToday += 1; }
+    });
+  });
+  return { newLeads, overdueTasks: overdue, dueTodayTasks: dueToday, lastLeadAt };
+}
+
+async function overview(clientIds) {
+  const out = [];
+  for (const clientId of clientIds) {
+    try {
+      const deals = await crmStore.listDeals(clientId);
+      if (!deals.length) continue;
+      out.push({ clientId, ...summaryOf(deals) });
+    } catch (e) {
+      console.warn('CRM: resumo falhou para', clientId, e.message);
+    }
+  }
+  return out;
 }
 
 async function removeDeal(clientId, id) {
@@ -508,7 +694,9 @@ async function addFromForm(clientId, { form, contact, readable, meta }) {
     email: str(contact.email, 160).toLowerCase() || null,
     company: str(contact.company, 120) || null,
     source: 'form', sourceDetail: str(form.name, 160) || form.slug, campaign, attribution: null,
-    formId: form.id,
+    formId: form.id, unseen: true,
+    city: str(contact.city, 80) || null,
+    consent: form.privacyUrl ? { given: true, source: 'Formulário do site (aceite da política de privacidade)', at: ts } : null,
     formAnswers: (readable || []).slice(0, 40).map((x) => ({ question: str(x.question, 200), answer: str(x.answer, 1000) })),
     value: null, owner: null, tags: [], notes: null,
     stageId: funnel.stages[0].id, stageChangedAt: ts, createdAt: ts, updatedAt: ts, history: [],
@@ -550,7 +738,9 @@ async function addFromInstantForm(clientId, lead) {
     phone: str(person.phone, 40) || null,
     email: str(person.email, 160).toLowerCase() || null,
     company: str(person.company, 120) || null,
-    source: 'instant_form', sourceDetail: 'Formulário instantâneo (Meta)',
+    source: 'instant_form', sourceDetail: 'Formulário instantâneo (Meta)', unseen: true,
+    city: str(person.city, 80) || null, neighborhood: str(person.neighborhood, 80) || null,
+    consent: { given: true, source: 'Formulário instantâneo da Meta (aceite da política de privacidade)', at: ts },
     campaign: touch && touch.campaignName, attribution: null,
     value: null, owner: null, tags: [], notes: null,
     stageId: funnel.stages[0].id, stageChangedAt: ts, createdAt: ts, updatedAt: ts, history: [],
@@ -723,13 +913,14 @@ async function report(clientId, q) {
 
   const wonAt = (d) => {
     if (kindOf(d.stageId) !== 'won') return null;
+    if (d.saleDate) return `${d.saleDate}T12:00:00-03:00`;
     const h = [...(d.history || [])].reverse().find((e) => (e.type === 'stage' || e.type === 'created') && e.to === d.stageId);
     return (h && h.at) || d.stageChangedAt || d.createdAt;
   };
   const block = (a, b) => {
     const leads = deals.filter((d) => inRange(d.createdAt, a, b));
     const sales = deals.filter((d) => { const w = wonAt(d); return w && inRange(w, a, b); });
-    const revenue = sales.reduce((s, d) => s + (d.value || 0), 0);
+    const revenue = sales.reduce((s, d) => s + (d.saleValue != null ? d.saleValue : (d.value || 0)), 0);
     return { leads: leads.length, sales: sales.length, revenue: Math.round(revenue * 100) / 100, ticket: sales.length ? Math.round((revenue / sales.length) * 100) / 100 : 0, leadList: leads };
   };
   const cur = block(from, to);
@@ -772,6 +963,13 @@ async function report(clientId, q) {
     bySource[k].leads += 1;
     if (kindOf(d.stageId) === 'won') bySource[k].won += 1;
   });
+  const lostReasons = {};
+  cur.leadList.filter((d) => kindOf(d.stageId) === 'lost').forEach((d) => {
+    const k = d.lostReason || 'sem_motivo';
+    lostReasons[k] = lostReasons[k] || { id: k, label: k === 'sem_motivo' ? 'Sem motivo informado' : lostLabel(k), count: 0 };
+    lostReasons[k].count += 1;
+  });
+  const tasks = summaryOf(deals);
   const strip = ({ leadList, ...rest }) => rest;
   let adReport;
   try {
@@ -802,11 +1000,14 @@ async function report(clientId, q) {
     current: strip(cur), previous: strip(prev), steps, now, qualification: qual,
     bySource: Object.values(bySource).sort((a, b) => b.leads - a.leads),
     owners: [...new Set(allDeals.map((d) => d.owner).filter(Boolean))].sort(),
+    lostReasons: Object.values(lostReasons).sort((a, b) => b.count - a.count),
+    tasks: { overdue: tasks.overdueTasks, dueToday: tasks.dueTodayTasks },
     adReport,
   };
 }
 
 module.exports = {
+  addTask, updateTask, removeTask, markSeen, markAllSeen, overview, summaryOf, nextTaskOf, LOST_REASONS,
   DEFAULT_STAGES, COLORS, CrmError, uid, nowIso, str,
   getPipeline, funnelOf, getBoard, createDeal, updateDeal, addComment, removeDeal, saveStages, createFunnel, deleteFunnel, addFromForm, addFromInstantForm, prepareTouch,
   originsFor: async (clientId, values) => {
