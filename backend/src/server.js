@@ -139,7 +139,7 @@ app.post('/api/sync', requireAdminAuth, async (req, res) => {
   }
 });
 
-const RELEASE = '2026-12-01-cs-nps';
+const RELEASE = '2026-12-02-video-localizacao';
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',

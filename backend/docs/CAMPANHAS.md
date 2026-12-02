@@ -118,6 +118,31 @@ are accepted too), `negatives[]`, `finalUrl`, `headlines[]` (3 to 15, max 30 cha
 Publishing is a single atomic `googleAds:mutate` (budget, campaign, criteria, ad group,
 keywords, RSA). It either creates everything or nothing.
 
+## Vídeo, localização e público (PR de vídeo e localização)
+
+**Vídeo nos anúncios (opção B: envio pelo Sistema).** Cada anúncio é imagem OU vídeo (`creative.assetId` ou `creative.videoId`, nunca os dois).
+O vídeo é enviado antes, pela aba Campanhas, para a biblioteca da conta de anúncios do cliente (subir vídeo não cria campanha nem gasta verba).
+
+| Método | Caminho | O que faz |
+|---|---|---|
+| POST | `/video-uploads` | `{ name, size, mime }`. Aceita só `.mp4` e `.mov` (até 512 MB). Devolve `{ uploadId, chunkSize }` (4 MB). Em modo de teste nada sai do servidor. |
+| POST | `/video-uploads/:uploadId/chunk?offset=N` | Um pedaço em binário (até 6 MB), em ordem. O Sistema repassa à Meta (`advideos`: start, transfer, finish) assim que junta os bytes que ela pede. |
+| POST | `/video-uploads/:uploadId/finish` | Fecha o envio e grava o registro em `campaign_videos` (tabela criada sozinha). Devolve o vídeo com `warnings[]` e `status`. |
+| DELETE | `/video-uploads/:uploadId` | Cancela o envio. |
+| GET | `/videos`, `/videos/:id` | Lista e situação (`processing`, `ready`, `error`). A consulta pergunta à Meta e guarda o resultado. |
+
+- O arquivo não fica no banco nem no disco. Só o registro (nome, tamanho, ID do vídeo na Meta, conta de anúncios, codec, duração, avisos).
+- O Sistema lê o MP4/MOV em fluxo (`lib/videoProbe.js`, sem ffmpeg) e avisa em português: HEVC (padrão do iPhone), vídeo longo (acima de 60 s, e "longo demais" acima de 90 s), resolução abaixo de 1080 e proporção fora de 9:16, 4:5 e 1:1. Os avisos não bloqueiam.
+- Ao publicar: o vídeo precisa ser da conta de anúncios do cliente e a Meta precisa tê-lo processado (espera até 2 min; se não ficar pronto, falha antes de criar qualquer coisa). A miniatura que a Meta gera é baixada e enviada como imagem da conta (`image_hash`), porque a Meta recusa URL do CDN dela em `video_data`.
+- O criativo usa `object_story_spec.video_data` (`video_id`, `image_hash`, `message`, `title`, `link_description`, botão obrigatório: WhatsApp nas campanhas de mensagens, senão o botão do anúncio ou "Saiba mais"). O UTM (`urlTags`) vai em `url_tags` do criativo. Advantage+ criativo continua desligado (`creativeEnhancements: "opt_out"`).
+- Tudo continua PAUSADO.
+
+**Público sem expansão.** Com `audience.advantage: false` (padrão) cada conjunto sai com `targeting_automation.advantage_audience: 0` e `targeting_relaxation_types: { lookalike: 0, custom_audience: 0 }`. Idade e cidades ficam como limites rígidos e "alcançar mais pessoas" fica desligado. Se a Meta recusar o campo de expansão para algum objetivo, o conjunto (que ainda não existia) é criado de novo sem ele, com aviso, mantendo `advantage_audience: 0`.
+
+**Cidades por nome, com estado.** `audience.cities` aceita `"Santo André, SP"`, `"Santo André, São Paulo"` ou `"São Caetano do Sul, SP #2420395"` (com a chave que a busca mostra). O Sistema busca na Meta (até 25 resultados, país do conjunto) e não pega mais o primeiro: o nome precisa bater exato e ser único (no estado, se informado). Se for ambíguo ou parcial, a publicação para antes de criar qualquer coisa e lista as opções com a chave. `GET /locations?q=&country=BR&region=SP` devolve as opções para a tela escolher (botão "Buscar" ao lado das cidades). O resultado de cada cidade aparece nos avisos da publicação.
+
+**Tipo de localização.** `audience.locationTypes` (`home`, `recent`, `travel_in`; padrão `["home","recent"]`, o mesmo padrão de antes). Sempre é enviado em `geo_locations.location_types`. Pode ser trocado por conjunto.
+
 ## Modes
 
 - `USE_MOCK_DATA=true`: publishing is simulated. IDs are `SIMULADO-...`, and

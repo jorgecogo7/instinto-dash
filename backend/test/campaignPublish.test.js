@@ -373,7 +373,7 @@ test('a tela de Campanhas lê vários conjuntos e anúncios de volta para o spec
 
 test('o formulário desenha dois conjuntos e quatro anúncios, e o rascunho antigo segue com um anúncio', () => {
   const html = fs.readFileSync(path.join(__dirname, '../../index.html'), 'utf8');
-  const names = ['cpSetIsCustom', 'cpPosBoxes', 'cpMetaLegacyAdHtml', 'cpMetaAdHtml', 'cpMetaSetsHtml', 'cpMetaHtml', 'escapeHtml', 'escapeAttr'];
+  const names = ['cpSetIsCustom', 'cpPosBoxes', 'cpCitySearchHtml', 'cpMetaLegacyAdHtml', 'cpMetaAdHtml', 'cpMetaSetsHtml', 'cpMetaHtml', 'escapeHtml', 'escapeAttr'];
   const script = [
     'const cpLines = (arr) => (arr || []).join("\\n");',
     'const cpOpt = (map, cur) => Object.entries(map).map(([v, l]) => `<option value="${escapeAttr(v)}">${escapeHtml(l)}</option>`).join("");',
@@ -384,6 +384,8 @@ test('o formulário desenha dois conjuntos e quatro anúncios, e o rascunho anti
   const ctx = {
     CP: { edit: { name: '[Rota] [Leads] [Landing Page]', currency: 'BRL' } },
     CP_EU: ['PT'],
+    CP_UFS: ['SP', 'RJ'],
+    CP_LOC: { 'home,recent': 'Mora ou esteve na cidade (padrão da Meta)', home: 'Só quem mora na cidade' },
     CP_OBJ: { cadastros: 'Cadastros no site (pixel)', mensagens: 'Mensagens no WhatsApp' },
     CP_CTA: { LEARN_MORE: 'Saiba mais' },
     CP_POS: { instagram_feed: 'Instagram: Feed', instagram_stories: 'Instagram: Stories', instagram_reels: 'Instagram: Reels', instagram_explore: 'Instagram: Explorar' },
