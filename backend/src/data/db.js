@@ -261,6 +261,16 @@ function ensureCampaignTables() {
           INDEX idx_asset_client (client_id)
         )
       `),
+      // Vídeos enviados para a conta de anúncios da Meta (o arquivo mora na Meta, aqui fica só o registro).
+      pool.query(`
+        CREATE TABLE IF NOT EXISTS campaign_videos (
+          id VARCHAR(191) PRIMARY KEY,
+          client_id VARCHAR(191) NOT NULL,
+          created_at DATETIME NOT NULL,
+          data JSON NOT NULL,
+          INDEX idx_video_client (client_id, created_at)
+        )
+      `),
     ]);
   }
   return campaignTablesReady;

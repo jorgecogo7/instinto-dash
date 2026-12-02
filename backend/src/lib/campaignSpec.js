@@ -15,7 +15,7 @@ const META_OBJECTIVES = {
   alcance: 'Alcance / reconhecimento',
 };
 const META_CTAS = ['LEARN_MORE', 'SHOP_NOW', 'SIGN_UP', 'CONTACT_US', 'BOOK_TRAVEL', 'GET_QUOTE', 'SUBSCRIBE', 'ORDER_NOW', 'WHATSAPP_MESSAGE', 'APPLY_NOW', 'DOWNLOAD'];
-const META_POSITIONS = ['facebook_feed', 'facebook_stories', 'facebook_reels', 'instagram_feed', 'instagram_stories', 'instagram_reels', 'instagram_explore'];
+const META_POSITIONS = ['facebook_feed', 'facebook_stories', 'facebook_reels', 'instagram_feed', 'instagram_stories', 'instagram_reels'];
 const SPECIAL_CATEGORIES = ['NONE', 'HOUSING', 'EMPLOYMENT', 'FINANCIAL_PRODUCTS_SERVICES'];
 // Eventos do pixel que o conjunto pode otimizar (custom_event_type da Meta).
 const META_CONVERSION_EVENTS = [
@@ -72,6 +72,36 @@ function sanitizeCountryGroups(list) {
   return strList(list, 10, 40).map((x) => x.toLowerCase().replace(/[\s-]+/g, '_')).filter((x) => COUNTRY_GROUPS.has(x));
 }
 
+// Onde a pessoa está para entrar na localização (location_types da Meta).
+// Padrão da Meta e do Sistema: mora na cidade ou esteve lá recentemente.
+const META_LOCATION_TYPES = ['home', 'recent', 'travel_in'];
+const DEFAULT_LOCATION_TYPES = ['home', 'recent'];
+function sanitizeLocationTypes(list) {
+  const picked = (Array.isArray(list) ? list : typeof list === 'string' ? list.split(/[,\s]+/) : [])
+    .map((x) => String(x).toLowerCase().trim()).filter((x) => META_LOCATION_TYPES.includes(x));
+  const uniq = META_LOCATION_TYPES.filter((x) => picked.includes(x));
+  return uniq.length ? uniq : DEFAULT_LOCATION_TYPES.slice();
+}
+
+// Estados do Brasil (sigla e nome). A Meta devolve o nome do estado na busca de cidades.
+const BR_STATES = {
+  AC: 'Acre', AL: 'Alagoas', AP: 'Amapá', AM: 'Amazonas', BA: 'Bahia', CE: 'Ceará', DF: 'Distrito Federal',
+  ES: 'Espírito Santo', GO: 'Goiás', MA: 'Maranhão', MT: 'Mato Grosso', MS: 'Mato Grosso do Sul', MG: 'Minas Gerais',
+  PA: 'Pará', PB: 'Paraíba', PR: 'Paraná', PE: 'Pernambuco', PI: 'Piauí', RJ: 'Rio de Janeiro', RN: 'Rio Grande do Norte',
+  RS: 'Rio Grande do Sul', RO: 'Rondônia', RR: 'Roraima', SC: 'Santa Catarina', SP: 'São Paulo', SE: 'Sergipe', TO: 'Tocantins',
+};
+
+// "São Caetano do Sul, SP", "Santo André - SP" ou "São Bernardo do Campo, SP #2420395" (com a chave que a Meta
+// devolveu na busca). Sem estado e sem chave, o Sistema só publica se a cidade for única no país.
+function parseCityRef(text) {
+  let rest = String(text || '').trim();
+  let key = '';
+  const k = rest.match(/\s*#\s*(\d+)\s*$/);
+  if (k) { key = k[1]; rest = rest.slice(0, k.index).trim(); }
+  const parts = rest.split(/\s*[,/]\s*|\s+-\s+/).map((x) => x.trim()).filter(Boolean);
+  return { name: parts[0] || '', region: parts.slice(1).join(' ') || '', key, raw: String(text || '').trim() };
+}
+
 function audienceNeedsDsa(audience) {
   if (!audience) return false;
   const groups = audience.countryGroups || [];
@@ -88,6 +118,7 @@ function sanitizeAudience(a = {}, partial = false) {
     countries: countries.length || countryGroups.length ? countries : ['BR'],
     countryGroups,
     cities: strList(a.cities, 20, 80),
+    locationTypes: sanitizeLocationTypes(a.locationTypes),
     ageMin: intIn(a.ageMin, 18, 65) ?? 18,
     ageMax: intIn(a.ageMax, 18, 65) ?? 65,
     gender: ['male', 'female'].includes(a.gender) ? a.gender : 'all',
@@ -102,6 +133,7 @@ function sanitizeAudience(a = {}, partial = false) {
     if (a.countries === undefined) patch.countries = full.countries; // [] quando só há grupo
   }
   if (a.cities !== undefined) patch.cities = full.cities;
+  if (a.locationTypes !== undefined) patch.locationTypes = full.locationTypes;
   if (a.ageMin !== undefined && a.ageMin !== '') patch.ageMin = full.ageMin;
   if (a.ageMax !== undefined && a.ageMax !== '') patch.ageMax = full.ageMax;
   if (a.gender !== undefined) patch.gender = full.gender;
@@ -120,6 +152,9 @@ function sanitizePlacements(p = {}) {
 function sanitizeCreative(c = {}, partial = false) {
   const full = {
     assetId: str(String(c.assetId ?? ''), 64),
+    videoId: str(String(c.videoId ?? ''), 64),
+    whatsappMessage: str(c.whatsappMessage, 500),
+    whatsappGreeting: str(c.whatsappGreeting, 300),
     primaryText: str(c.primaryText, 2000),
     headline: str(c.headline, 255),
     description: str(c.description, 255),
@@ -129,6 +164,9 @@ function sanitizeCreative(c = {}, partial = false) {
   if (!partial) return full;
   const patch = {};
   if (c.assetId !== undefined) patch.assetId = full.assetId;
+  if (c.videoId !== undefined) patch.videoId = full.videoId;
+  if (c.whatsappMessage !== undefined) patch.whatsappMessage = full.whatsappMessage;
+  if (c.whatsappGreeting !== undefined) patch.whatsappGreeting = full.whatsappGreeting;
   if (c.primaryText !== undefined) patch.primaryText = full.primaryText;
   if (c.headline !== undefined) patch.headline = full.headline;
   if (c.description !== undefined) patch.description = full.description;
@@ -151,6 +189,9 @@ function creativeFrom(input = {}) {
   const c = input.creative && typeof input.creative === 'object' ? input.creative : {};
   return sanitizeCreative({
     assetId: c.assetId ?? input.assetId,
+    videoId: c.videoId ?? input.videoId,
+    whatsappMessage: c.whatsappMessage ?? input.whatsappMessage,
+    whatsappGreeting: c.whatsappGreeting ?? input.whatsappGreeting,
     primaryText: c.primaryText ?? input.primaryText,
     headline: c.headline ?? input.headline,
     description: c.description ?? input.description,
@@ -225,6 +266,12 @@ function isAbo(spec) {
   return spec.adSets.every((s) => s && s.budget > 0);
 }
 
+// Algum anúncio no rascunho? (Sem anúncio nenhum, só campanha e conjuntos, a Página não é exigida.)
+function hasAnyAd(spec) {
+  if (!usesAdSets(spec)) return true;
+  return spec.adSets.some((s) => s && s.ads && s.ads.length);
+}
+
 function isStructureOnly(spec) {
   return !!(spec && spec.structureOnly === true);
 }
@@ -235,6 +282,7 @@ function mergeAudience(base, patch) {
   if (patch.countries !== undefined) out.countries = patch.countries;
   if (patch.countryGroups !== undefined) out.countryGroups = patch.countryGroups;
   if (patch.cities) out.cities = patch.cities;
+  if (patch.locationTypes && patch.locationTypes.length) out.locationTypes = patch.locationTypes;
   if (patch.ageMin != null) out.ageMin = patch.ageMin;
   if (patch.ageMax != null) out.ageMax = patch.ageMax;
   if (patch.gender) out.gender = patch.gender;
@@ -251,9 +299,12 @@ function mergePlacements(base, patch) {
 function mergeCreative(base, patch) {
   const out = { ...base };
   if (!patch) return out;
-  for (const k of ['assetId', 'primaryText', 'headline', 'description', 'cta', 'link']) {
+  for (const k of ['assetId', 'videoId', 'whatsappMessage', 'whatsappGreeting', 'primaryText', 'headline', 'description', 'cta', 'link']) {
     if (typeof patch[k] === 'string' && patch[k]) out[k] = patch[k];
   }
+  // O anúncio é imagem OU vídeo. O que o anúncio define vence o que a campanha trazia.
+  if (patch.videoId && !patch.assetId) out.assetId = '';
+  else if (patch.assetId && !patch.videoId) out.videoId = '';
   return out;
 }
 
@@ -314,6 +365,64 @@ function collectAssetIds(spec, campaignName = '') {
   return ids;
 }
 
+// IDs dos vídeos (registros de campaign_videos) usados pelos anúncios.
+function collectVideoIds(spec, campaignName = '') {
+  const ids = [];
+  for (const set of expandMetaPlan(spec, campaignName).adSets) {
+    for (const ad of set.ads) {
+      const id = ad.creative && ad.creative.videoId;
+      if (id && !ids.includes(id)) ids.push(id);
+    }
+  }
+  return ids;
+}
+
+// Criativo final de um anúncio: o que o anúncio define vence o que a campanha traz.
+function resolveAdCreative(spec, ad) {
+  return mergeCreative(spec.creative || sanitizeCreative({}), (ad && ad.creative) || {});
+}
+
+// Anúncios novos para um conjunto já publicado. Devolve { ads, problems }.
+function prepareAppendAds(spec, ads, { existingNames = [], account } = {}) {
+  const problems = [];
+  const clean = (Array.isArray(ads) ? ads : []).slice(0, MAX_ADS_PER_SET).map(sanitizeAd).filter(Boolean);
+  if (!clean.length) problems.push('Inclua pelo menos um anúncio para adicionar.');
+  const taken = new Set(existingNames.map((n) => String(n).trim().toLowerCase()));
+  const seen = new Set();
+  clean.forEach((ad, j) => {
+    const label = ad.name ? `anúncio "${ad.name}"` : `anúncio ${j + 1}`;
+    const c = resolveAdCreative(spec, ad);
+    if (!ad.name) problems.push(`Dê um nome para o ${label}.`);
+    else if (taken.has(ad.name.toLowerCase()) || seen.has(ad.name.toLowerCase())) problems.push(`Já existe um anúncio chamado "${ad.name}" nesta campanha. Use outro nome para não duplicar.`);
+    seen.add((ad.name || '').toLowerCase());
+    if (!c.assetId && !c.videoId) problems.push(`Envie a imagem ou o vídeo do ${label}.`);
+    if (c.assetId && c.videoId) problems.push(`O ${label} usa imagem ou vídeo, não os dois. Tire um deles.`);
+    if (!c.primaryText) problems.push(`Escreva o texto principal do ${label}.`);
+    if (!c.headline) problems.push(`Escreva o título do ${label}.`);
+    if (spec.objective !== 'mensagens' && !isUrl(c.link)) problems.push(`Informe o link de destino do ${label} (começando com https://).`);
+  });
+  if (account) {
+    const m = account.meta || {};
+    if (!m.adAccountId) problems.push('Este cliente não tem conta de anúncios da Meta cadastrada (aba Integrações).');
+    if (!m.pageId) problems.push('Este cliente não tem a Página do Facebook cadastrada (aba Integrações).');
+  }
+  return { ads: clean, problems };
+}
+
+function describeMissingVideos(spec, campaignName, missingIds) {
+  const missing = new Set(missingIds || []);
+  if (!missing.size) return [];
+  const problems = [];
+  for (const set of expandMetaPlan(spec, campaignName).adSets) {
+    for (const ad of set.ads) {
+      const id = ad.creative && ad.creative.videoId;
+      if (!id || !missing.has(id)) continue;
+      problems.push(ad.name ? `O vídeo do anúncio "${ad.name}" não foi encontrado. Envie de novo.` : 'O vídeo do anúncio não foi encontrado. Envie de novo.');
+    }
+  }
+  return problems.length ? problems : ['O vídeo do anúncio não foi encontrado. Envie de novo.'];
+}
+
 function describeMissingAssets(spec, campaignName, missingIds) {
   const missing = new Set(missingIds || []);
   if (!missing.size) return [];
@@ -352,7 +461,8 @@ function validateMeta(spec, { account } = {}) {
     if (spec.objective !== 'mensagens' && !isUrl(spec.creative.link)) e.push('Informe o link de destino (começando com https://).');
     if (spec.audience.ageMin > spec.audience.ageMax) e.push('A idade mínima é maior que a máxima.');
     if (spec.placements.mode === 'manual' && !spec.placements.positions.length) e.push('Escolha pelo menos um posicionamento.');
-    if (!spec.creative.assetId) e.push('Envie a imagem do anúncio.');
+    if (!spec.creative.assetId && !spec.creative.videoId) e.push('Envie a imagem ou o vídeo do anúncio.');
+    if (spec.creative.assetId && spec.creative.videoId) e.push('O anúncio usa imagem ou vídeo, não os dois. Tire um deles.');
     if (!spec.creative.primaryText) e.push('Escreva o texto principal do anúncio.');
     if (!spec.creative.headline) e.push('Escreva o título do anúncio.');
     if (audienceNeedsDsa(spec.audience) && (!spec.dsa.beneficiary || !spec.dsa.payor)) {
@@ -371,13 +481,14 @@ function validateMeta(spec, { account } = {}) {
       if (set.audience.ageMin > set.audience.ageMax) e.push(`No ${setLabel}, a idade mínima é maior que a máxima.`);
       if (set.placements.mode === 'manual' && !set.placements.positions.length) e.push(`No ${setLabel}, escolha pelo menos um posicionamento.`);
       if (audienceNeedsDsa(set.audience)) needsDsa = true;
-      if (!set.ads.length && !isStructureOnly(spec)) e.push(`O ${setLabel} precisa de pelo menos um anúncio.`);
+      // Conjunto sem anúncio é permitido: nasce pausado só com a estrutura e os anúncios entram depois.
       set.ads.forEach((ad, j) => {
         const adLabel = ad.name ? `anúncio "${ad.name}"` : `anúncio ${j + 1} do ${setLabel}`;
         if (!ad.name) e.push(`Dê um nome para o ${adLabel}.`);
         else if (seenAds.has(ad.name)) e.push(`O nome de anúncio "${ad.name}" está repetido.`);
         else seenAds.add(ad.name);
-        if (!ad.creative.assetId) e.push(`Envie a imagem do ${adLabel}.`);
+        if (!ad.creative.assetId && !ad.creative.videoId) e.push(`Envie a imagem ou o vídeo do ${adLabel}.`);
+        if (ad.creative.assetId && ad.creative.videoId) e.push(`O ${adLabel} usa imagem ou vídeo, não os dois. Tire um deles.`);
         if (!ad.creative.primaryText) e.push(`Escreva o texto principal do ${adLabel}.`);
         if (!ad.creative.headline) e.push(`Escreva o título do ${adLabel}.`);
         if (spec.objective !== 'mensagens' && !isUrl(ad.creative.link)) e.push(`Informe o link de destino do ${adLabel} (começando com https://).`);
@@ -391,7 +502,7 @@ function validateMeta(spec, { account } = {}) {
     const m = account.meta || {};
     if (!m.adAccountId) e.push('Este cliente não tem conta de anúncios da Meta cadastrada (aba Integrações).');
     // structureOnly cria só campanha e conjuntos, sem Página no criativo.
-    if (!m.pageId && !isStructureOnly(spec)) e.push('Este cliente não tem a Página do Facebook cadastrada (aba Integrações).');
+    if (!m.pageId && !isStructureOnly(spec) && hasAnyAd(spec)) e.push('Este cliente não tem a Página do Facebook cadastrada (aba Integrações).');
   }
   return e;
 }
@@ -457,5 +568,5 @@ module.exports = {
   sanitize, validate, sanitizeMeta, sanitizeGoogle, validateMeta, validateGoogle, todaySP,
   usesAdSets, isAbo, isStructureOnly, audienceNeedsDsa, expandMetaPlan, collectAssetIds, describeMissingAssets,
   META_OBJECTIVES, META_CTAS, META_POSITIONS, META_CONVERSION_EVENTS, SPECIAL_CATEGORIES, GOOGLE_COUNTRIES, LANGUAGES, EU,
-  MAX_AD_SETS, MAX_ADS_PER_SET,
+  MAX_AD_SETS, MAX_ADS_PER_SET, collectVideoIds, describeMissingVideos, resolveAdCreative, prepareAppendAds, adOptsOut, hasAnyAd, META_LOCATION_TYPES, parseCityRef, BR_STATES,
 };

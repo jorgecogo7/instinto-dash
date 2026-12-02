@@ -16,6 +16,10 @@ const accountsStore = require('../data/accountsStore');
 const store = require('../data/campaignsStore');
 const spec = require('../lib/campaignSpec');
 const publisher = require('../services/campaignPublisher');
+const metaService = require('../services/metaService');
+const metaVideo = require('../services/metaVideo');
+const videoUploads = require('../services/videoUploads');
+const cityLookup = require('../services/cityLookup');
 
 const router = express.Router({ mergeParams: true });
 
@@ -92,8 +96,8 @@ function listItem(d) {
 }
 
 async function loadMetaAssets(account, draft) {
-  if (draft.platform !== 'meta') return { images: null, problems: [] };
-  if (spec.isStructureOnly(draft.spec)) return { images: {}, problems: [] };
+  if (draft.platform !== 'meta') return { images: null, videos: null, problems: [] };
+  if (spec.isStructureOnly(draft.spec)) return { images: {}, videos: {}, problems: [] };
   const ids = spec.collectAssetIds(draft.spec, draft.name);
   const images = {};
   const missing = [];
@@ -102,7 +106,20 @@ async function loadMetaAssets(account, draft) {
     if (!img) missing.push(id);
     else images[id] = img;
   }
-  return { images, problems: spec.describeMissingAssets(draft.spec, draft.name, missing) };
+  const problems = spec.describeMissingAssets(draft.spec, draft.name, missing);
+  const videoIds = spec.collectVideoIds(draft.spec, draft.name);
+  const videos = {};
+  const missingVideos = [];
+  for (const id of videoIds) {
+    let rec = await store.getVideo(account.id, id);
+    if (!rec) { missingVideos.push(id); continue; }
+    rec = await refreshVideo(account, rec);
+    videos[id] = rec;
+    if (rec.status === 'error') problems.push(`O vídeo "${rec.name}" deu erro no processamento da Meta. Converta para MP4 H.264 e envie de novo.`);
+    else if (rec.status !== 'ready') problems.push(`O vídeo "${rec.name}" ainda está sendo processado pela Meta. Espere ele ficar pronto e tente de novo.`);
+  }
+  if (missingVideos.length) problems.push(...spec.describeMissingVideos(draft.spec, draft.name, missingVideos));
+  return { images, videos, problems };
 }
 
 function publishSummary(result) {
@@ -242,7 +259,7 @@ router.post('/drafts/:id/publish', async (req, res) => {
   if (!locked) return res.status(409).json({ error: 'Essa campanha já está sendo publicada.' });
 
   try {
-    const result = await publisher.publish(draft, account, { images: assets.images });
+    const result = await publisher.publish(draft, account, { images: assets.images, videos: assets.videos });
     draft.status = 'published';
     draft.publish = { at: new Date().toISOString(), ...who(req), mock: result.mock, ids: result.ids, created: result.created, warnings: result.warnings || [], requests: result.requests };
     draft.log.push(logEntry(req, result.mock ? 'publicou (simulação, nada enviado)' : 'publicou PAUSADA', publishSummary(result)));
@@ -258,6 +275,95 @@ router.post('/drafts/:id/publish', async (req, res) => {
   draft.updatedAt = new Date().toISOString();
   await store.save(account.id, draft, ['publishing']);
   res.status(draft.status === 'published' ? 200 : 502).json(draft);
+});
+
+// Imagens e vídeos dos anúncios novos (os que entram numa campanha já publicada).
+async function loadAppendAssets(account, draft, ads) {
+  const images = {};
+  const videos = {};
+  const problems = [];
+  for (const ad of ads) {
+    const c = spec.resolveAdCreative(draft.spec, ad);
+    if (c.assetId && !images[c.assetId]) {
+      const img = await store.getAsset(account.id, c.assetId);
+      if (!img) problems.push(`A imagem do anúncio "${ad.name}" não foi encontrada. Envie de novo.`);
+      else images[c.assetId] = img;
+    }
+    if (c.videoId && !videos[c.videoId]) {
+      let rec = await store.getVideo(account.id, c.videoId);
+      if (!rec) { problems.push(`O vídeo do anúncio "${ad.name}" não foi encontrado. Envie de novo.`); continue; }
+      rec = await refreshVideo(account, rec);
+      videos[c.videoId] = rec;
+      if (rec.status === 'error') problems.push(`O vídeo "${rec.name}" deu erro no processamento da Meta. Converta para MP4 H.264 e envie de novo.`);
+      else if (rec.status !== 'ready') problems.push(`O vídeo "${rec.name}" ainda está sendo processado pela Meta. Espere ele ficar pronto e tente de novo.`);
+    }
+  }
+  return { images, videos, problems };
+}
+
+// Nomes de anúncio que a campanha já tem (publicados, ou criados antes por aqui). Base do "sem duplicar".
+function takenAdNames(draft) {
+  const names = [];
+  const plan = spec.expandMetaPlan(draft.spec, draft.name);
+  plan.adSets.forEach((set) => set.ads.forEach((ad) => names.push(ad.name)));
+  (draft.appendedAds || []).forEach((a) => names.push(a.name));
+  ((draft.publish && draft.publish.created) || []).filter((c) => c.type === 'ad').forEach((c) => names.push(c.name));
+  return names;
+}
+
+// POST /drafts/:id/append-ads {adSetName, ads:[{name, creative}]} : só admin, só em campanha já publicada.
+// Cria só criativo + anúncio PAUSADOS dentro de um conjunto que a campanha já criou. Não duplica.
+router.post('/drafts/:id/append-ads', async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Só o administrador adiciona anúncios a uma campanha publicada.' });
+  const account = await loadClient(req, res);
+  if (!account) return;
+  const draft = await store.get(account.id, req.params.id);
+  if (!draft) return res.status(404).json({ error: 'Rascunho não encontrado.' });
+  if (draft.platform !== 'meta') return res.status(400).json({ error: 'Adicionar anúncios depois de publicar só existe para campanhas da Meta.' });
+  if (draft.status !== 'published') {
+    return res.status(409).json({ error: draft.status === 'publishing' ? 'Essa campanha está em publicação. Espere terminar.' : 'Só dá para adicionar anúncios a uma campanha já publicada (pausada).' });
+  }
+  const adSetName = clean(req.body.adSetName, 400);
+  const sets = ((draft.publish && draft.publish.created) || []).filter((c) => c.type === 'adset');
+  if (!sets.some((c) => c.name === adSetName)) {
+    return res.status(422).json({ error: 'Escolha um conjunto que esta campanha já criou.', problems: ['Escolha um conjunto que esta campanha já criou.'] });
+  }
+  const prepared = spec.prepareAppendAds(draft.spec, req.body.ads, { existingNames: takenAdNames(draft), account });
+  const assets = await loadAppendAssets(account, draft, prepared.ads);
+  const problems = [...prepared.problems, ...assets.problems];
+  if (problems.length) return res.status(422).json({ error: 'Os anúncios novos têm pendências.', problems });
+  const ready = publisher.readiness('meta');
+  if (!ready.ok) return res.status(409).json({ error: `Publicação real desligada. Falta configurar: ${ready.missing.join(', ')}.`, missing: ready.missing });
+
+  // Trava: um envio por vez por campanha (dois cliques não duplicam anúncio).
+  draft.status = 'publishing';
+  const locked = await store.save(account.id, draft, ['published']);
+  if (!locked) return res.status(409).json({ error: 'Essa campanha já está recebendo anúncios. Espere terminar.' });
+
+  let status = 200;
+  let body;
+  try {
+    const result = await publisher.appendAds(draft, account, { adSetName, ads: prepared.ads, images: assets.images, videos: assets.videos });
+    const adsMade = result.created.filter((c) => c.type === 'ad');
+    draft.appendedAds = [...(draft.appendedAds || []), ...adsMade.map((c) => ({ name: c.name, adSetName, id: c.id, at: new Date().toISOString(), ...who(req) }))];
+    draft.publish = { ...draft.publish, created: [...(draft.publish.created || []), ...result.created], ids: { ...(draft.publish.ids || {}) } };
+    draft.log.push(logEntry(req, result.mock ? 'adicionou anúncios (simulação, nada enviado)' : 'adicionou anúncios PAUSADOS', `${adSetName}: ${publishSummary(result)}`));
+    body = { appended: result.created, warnings: result.warnings || [], mock: result.mock, requests: result.requests };
+  } catch (err) {
+    console.error('Adicionar anúncios falhou:', err.message);
+    status = err.status && err.status >= 400 && err.status < 500 ? err.status : 502;
+    // O que a Meta chegou a criar fica anotado (pausado) e o nome fica "usado", pra uma nova tentativa não duplicar.
+    const partial = err.partialCreated || [];
+    const adsMade = partial.filter((c) => c.type === 'ad');
+    draft.appendedAds = [...(draft.appendedAds || []), ...adsMade.map((c) => ({ name: c.name, adSetName, id: c.id, at: new Date().toISOString(), ...who(req) }))];
+    if (partial.length) draft.publish = { ...draft.publish, created: [...(draft.publish.created || []), ...partial.map((c) => ({ ...c, adSetName }))] };
+    draft.log.push(logEntry(req, 'falhou ao adicionar anúncios', partial.length ? `${err.message} | criado (pausado): ${publishSummary({ created: partial })}` : err.message));
+    body = { error: err.message, partial };
+  }
+  draft.status = 'published';
+  draft.updatedAt = new Date().toISOString();
+  await store.save(account.id, draft, ['publishing']);
+  res.status(status).json({ ...body, draft });
 });
 
 // POST /assets {dataUrl, name} : imagem do criativo (JPG ou PNG, até 5 MB).
@@ -283,5 +389,127 @@ router.get('/assets/:assetId', async (req, res) => {
   res.send(asset.data);
 });
 
+/* ---------- Vídeos dos anúncios ----------
+   O navegador manda o arquivo em pedaços de 4 MB; o Sistema repassa à Meta (advideos) e guarda só o
+   registro. Subir vídeo para a biblioteca da conta não cria campanha nem gasta verba. */
+
+function fail(res, err) {
+  const status = err.status || 502;
+  res.status(status).json({ error: err.message || 'Não foi possível concluir o envio do vídeo.', ...(err.expected !== undefined ? { expected: err.expected } : {}) });
+}
+
+// Conta de anúncios e trava geral de envio. Em modo de teste nada sai do servidor.
+function videoTarget(account, res) {
+  const ready = publisher.readiness('meta');
+  if (!ready.ok) { res.status(409).json({ error: `Envio de vídeo desligado. Falta configurar: ${ready.missing.join(', ')}.`, missing: ready.missing }); return null; }
+  const id = account.meta && account.meta.adAccountId;
+  if (!id) { res.status(422).json({ error: 'Este cliente não tem conta de anúncios da Meta cadastrada (aba Integrações).' }); return null; }
+  return { act: metaService.normalizeAdAccountId(id), mock: ready.mode === 'mock' };
+}
+
+function publicVideo(v) {
+  const info = v.info || {};
+  return {
+    id: v.id, name: v.name, size: v.size, status: v.status, progress: v.progress == null ? null : v.progress,
+    durationSec: info.durationSec != null ? info.durationSec : (v.lengthSec != null ? v.lengthSec : null),
+    width: info.width || null, height: info.height || null, codec: info.codec || null, hasAudio: !!info.hasAudio,
+    warnings: v.warnings || [], error: v.error || null, mock: !!v.mock, createdAt: v.createdAt,
+  };
+}
+
+// Pergunta à Meta se o vídeo já ficou pronto e guarda o resultado.
+async function refreshVideo(account, rec) {
+  if (rec.status !== 'processing') return rec;
+  if (rec.mock) { rec.status = 'ready'; await store.saveVideo(account.id, rec); return rec; }
+  if (publisher.readiness('meta').mode === 'mock') return rec;
+  try {
+    const st = await metaVideo.videoStatus(rec.metaVideoId);
+    rec.progress = st.progress;
+    if (st.lengthSec != null) rec.lengthSec = st.lengthSec;
+    if (st.state !== rec.status) rec.status = st.state;
+    if (st.state === 'error') rec.error = 'A Meta não conseguiu processar o vídeo. Converta para MP4 H.264 e envie de novo.';
+    await store.saveVideo(account.id, rec);
+  } catch (err) {
+    rec.checkError = err.message;
+  }
+  return rec;
+}
+
+// POST /video-uploads {name, size, mime} : abre o envio.
+router.post('/video-uploads', async (req, res) => {
+  const account = await loadClient(req, res);
+  if (!account) return;
+  const target = videoTarget(account, res);
+  if (!target) return;
+  try {
+    const out = await videoUploads.startSession({
+      clientId: account.id, act: target.act, mock: target.mock,
+      name: clean(req.body.name, 190), size: Number(req.body.size), mime: clean(req.body.mime, 100),
+    });
+    res.status(201).json(out);
+  } catch (err) { fail(res, err); }
+});
+
+// POST /video-uploads/:uploadId/chunk?offset=N : um pedaço (corpo binário, até 6 MB).
+router.post('/video-uploads/:uploadId/chunk', express.raw({ type: () => true, limit: '6mb' }), async (req, res) => {
+  const account = await loadClient(req, res);
+  if (!account) return;
+  try {
+    const out = await videoUploads.appendChunk({
+      uploadId: req.params.uploadId, clientId: account.id, offset: parseInt(req.query.offset, 10), buffer: Buffer.isBuffer(req.body) ? req.body : null,
+    });
+    res.json(out);
+  } catch (err) { fail(res, err); }
+});
+
+// POST /video-uploads/:uploadId/finish : fecha o envio e registra o vídeo.
+router.post('/video-uploads/:uploadId/finish', async (req, res) => {
+  const account = await loadClient(req, res);
+  if (!account) return;
+  try {
+    const rec = await videoUploads.finishSession({ uploadId: req.params.uploadId, clientId: account.id });
+    await store.addVideo(account.id, rec);
+    res.status(201).json(publicVideo(rec));
+  } catch (err) { fail(res, err); }
+});
+
+router.delete('/video-uploads/:uploadId', async (req, res) => {
+  const account = await loadClient(req, res);
+  if (!account) return;
+  videoUploads.cancelSession(req.params.uploadId, account.id);
+  res.status(204).end();
+});
+
+router.get('/videos', async (req, res) => {
+  const account = await loadClient(req, res);
+  if (!account) return;
+  res.json({ videos: (await store.listVideos(account.id)).map(publicVideo) });
+});
+
+// GET /videos/:id : situação do vídeo (a tela consulta até ficar pronto).
+router.get('/videos/:id', async (req, res) => {
+  const account = await loadClient(req, res);
+  if (!account) return;
+  const rec = await store.getVideo(account.id, req.params.id);
+  if (!rec) return res.status(404).json({ error: 'Vídeo não encontrado.' });
+  const fresh = await refreshVideo(account, rec);
+  res.json({ ...publicVideo(fresh), ...(fresh.checkError ? { checkError: fresh.checkError } : {}) });
+});
+
+// GET /locations?q=São Caetano&country=BR&region=SP : cidades da Meta para escolher (não cria nada).
+router.get('/locations', async (req, res) => {
+  const account = await loadClient(req, res);
+  if (!account) return;
+  const q = clean(req.query.q, 80);
+  const country = (clean(req.query.country, 2) || 'BR').toUpperCase();
+  const region = clean(req.query.region, 60);
+  if (q.length < 2) return res.status(400).json({ error: 'Digite pelo menos 2 letras da cidade.' });
+  const ready = publisher.readiness('meta');
+  if (!ready.ok) return res.status(409).json({ error: `Busca de cidades desligada. Falta configurar: ${ready.missing.join(', ')}.`, missing: ready.missing });
+  if (ready.mode === 'mock') return res.json({ options: [], mock: true, note: 'Modo de teste: a busca de cidades só funciona com a Meta conectada.' });
+  try {
+    res.json({ options: await cityLookup.searchCities(q, country, region) });
+  } catch (err) { fail(res, err); }
+});
 
 module.exports = router;

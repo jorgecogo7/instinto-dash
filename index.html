@@ -9836,7 +9836,10 @@
   const CP_STATUS = { draft:'Rascunho', pending_approval:'Aguardando aprovação', publishing:'Publicando', published:'Publicada (pausada)', failed:'Falhou' };
   const CP_OBJ = { mensagens:'Mensagens no WhatsApp', trafego:'Tráfego para o site', cadastros:'Cadastros no site (pixel)', vendas:'Vendas no site (pixel)', alcance:'Alcance / reconhecimento' };
   const CP_CTA = { LEARN_MORE:'Saiba mais', SHOP_NOW:'Comprar agora', SIGN_UP:'Cadastre-se', CONTACT_US:'Fale conosco', GET_QUOTE:'Pedir orçamento', ORDER_NOW:'Peça agora', BOOK_TRAVEL:'Reservar', SUBSCRIBE:'Assinar', APPLY_NOW:'Candidate-se', DOWNLOAD:'Baixar' };
-  const CP_POS = { facebook_feed:'Facebook: Feed', facebook_stories:'Facebook: Stories', facebook_reels:'Facebook: Reels', instagram_feed:'Instagram: Feed', instagram_stories:'Instagram: Stories', instagram_reels:'Instagram: Reels', instagram_explore:'Instagram: Explorar' };
+  const CP_LOC = { 'home,recent':'Mora ou esteve na cidade (padrão da Meta)', home:'Só quem mora na cidade', recent:'Só quem esteve na cidade recentemente', travel_in:'Só quem está viajando pela cidade' };
+  const CP_MAX_VIDEO = 512 * 1024 * 1024;
+  const CP_POS = { facebook_feed:'Facebook: Feed', facebook_stories:'Facebook: Stories', facebook_reels:'Facebook: Reels', instagram_feed:'Instagram: Feed', instagram_stories:'Instagram: Stories', instagram_reels:'Instagram: Reels' };
+  const CP_APPEND = 9999;   // índice do "grupo" de anúncios novos de uma campanha já publicada
   const CP_EU = ['AT','BE','BG','HR','CY','CZ','DK','EE','FI','FR','DE','GR','HU','IE','IT','LV','LT','LU','MT','NL','PL','PT','RO','SK','SI','ES','SE'];
   const CP_GCOUNTRY = { BR:'Brasil', PT:'Portugal', US:'Estados Unidos', ES:'Espanha', IT:'Itália', FR:'França', DE:'Alemanha', GB:'Reino Unido', AR:'Argentina', MX:'México', CL:'Chile', CO:'Colômbia', UY:'Uruguai', PY:'Paraguai', CA:'Canadá' };
   const CP_LANG = { pt:'Português', en:'Inglês', es:'Espanhol', it:'Italiano', fr:'Francês', de:'Alemão' };
@@ -9919,7 +9922,7 @@
         <div class="cp-list">${list}</div>
       </div>
       <div id="cpEditor">${CP.edit ? cpEditorHtml() : ''}</div>`;
-    if (CP.edit) cpLoadImage();
+    if (CP.edit) { cpLoadImage(); cpLoadVideos(); }
   }
 
   const CP_MAX_SETS = 10;
@@ -9959,6 +9962,46 @@
   function cpPosBoxes(className, extra, selected, dis){
     return `<div class="cp-pos">${Object.entries(CP_POS).map(([k, l]) => `<label class="fm-check"><input type="checkbox" class="${className}" ${extra} value="${k}" ${(selected || []).includes(k) ? 'checked' : ''} ${dis}> ${l}</label>`).join('')}</div>`;
   }
+  const CP_UFS = ['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
+  // Busca de cidade na Meta: mostra as opções (nome, estado e chave) para escolher, em vez de pegar a primeira.
+  function cpCitySearchHtml(target, dis){
+    if (dis) return '';
+    return `<div class="cp-citysearch" style="margin-top:6px;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <input class="modal-input" id="cpCityQ_${target}" placeholder="Buscar cidade. Ex.: São Caetano do Sul" style="flex:2;min-width:180px;" onkeydown="if(event.key==='Enter'){event.preventDefault();cpCitySearch('${target}');}">
+        <select class="modal-input" id="cpCityUF_${target}" style="flex:1;min-width:110px;"><option value="">Qualquer estado</option>${CP_UFS.map(u => `<option value="${u}">${u}</option>`).join('')}</select>
+        <button type="button" class="btn-cancel" onclick="cpCitySearch('${target}')">Buscar</button>
+      </div>
+      <div class="fm-help" id="cpCityRes_${target}"></div></div>`;
+  }
+  async function cpCitySearch(target){
+    const box = document.getElementById(`cpCityRes_${target}`); if (!box) return;
+    const q = (cpVal(`cpCityQ_${target}`) || '').trim();
+    if (q.length < 2) { box.textContent = 'Digite pelo menos 2 letras da cidade.'; return; }
+    const setIdx = /^cpSetCities_(\d+)$/.exec(target);
+    const countries = (setIdx && cpVal(`cpSetCountries_${setIdx[1]}`)) || cpVal('cpCountries') || 'BR';
+    const country = (countries.split(/[,\s]+/).filter(Boolean)[0] || 'BR').toUpperCase();
+    box.textContent = 'Buscando na Meta…';
+    try {
+      const r = await cpApi(`/locations?q=${encodeURIComponent(q)}&country=${encodeURIComponent(country)}&region=${encodeURIComponent(cpVal(`cpCityUF_${target}`) || '')}`);
+      CP.cityOptions = CP.cityOptions || {};
+      CP.cityOptions[target] = r.options || [];
+      if (r.note) { box.textContent = r.note; return; }
+      if (!CP.cityOptions[target].length) { box.textContent = 'A Meta não achou essa cidade. Confira o nome ou tire o filtro de estado.'; return; }
+      box.innerHTML = `<div>Escolha a cidade certa (a Meta tem nomes iguais em estados diferentes):</div>` + CP.cityOptions[target].map((o, k) =>
+        `<div><button type="button" class="btn-cancel" style="margin:2px 0;" onclick="cpCityPick('${target}', ${k})">${escapeHtml(o.label)}</button> <span class="fm-help" style="display:inline;">chave ${escapeHtml(o.key)}</span></div>`).join('');
+    } catch (err) { box.textContent = err.message; }
+  }
+  function cpCityPick(target, k){
+    const o = ((CP.cityOptions || {})[target] || [])[k]; if (!o) return;
+    const ta = document.getElementById(target); if (!ta) return;
+    const line = `${o.name}, ${o.uf || o.region} #${o.key}`;
+    const lines = cpSplit(ta.value);
+    if (!lines.some(l => l.endsWith(`#${o.key}`))) lines.push(line);
+    ta.value = lines.join('\n');
+    const box = document.getElementById(`cpCityRes_${target}`);
+    if (box) box.textContent = `Adicionada: ${o.label}. Salve o rascunho para guardar.`;
+  }
   function cpMetaLegacyAdHtml(s, dis){
     return `
       <div class="cp-section">Anúncio</div>
@@ -9976,25 +10019,35 @@
   }
   function cpMetaAdHtml(ad, i, j, dis, objective){
     const c = ad.creative || {};
+    const isVideo = !!c.videoId;
     const linkRow = objective === 'mensagens' ? '' : `<div class="fm-2col">
       ${cpRow('Link deste anúncio (opcional)', cpIn(`cpAdLink_${i}_${j}`, c.link || '', `placeholder="Em branco, usa o link da campanha" ${dis}`))}
       ${cpRow('Botão deste anúncio (opcional)', `<select class="modal-input" id="cpAdCta_${i}_${j}" ${dis}><option value="" ${c.cta ? '' : 'selected'}>Usar o botão da campanha</option>${cpOpt(CP_CTA, c.cta || '')}</select>`)}
     </div>`;
+    const wppRow = objective === 'mensagens' ? `
+        ${cpRow('Mensagem pré-preenchida no WhatsApp (opcional)', `<textarea class="modal-input" id="cpAdWpp_${i}_${j}" rows="2" maxlength="500" placeholder="Ex.: Olá, gostaria de saber mais sobre o iPhone 14" ${dis}>${escapeHtml(c.whatsappMessage || '')}</textarea>`, 'Já aparece escrita no campo de mensagem quando a pessoa abre o WhatsApp. Em branco, usa a mensagem da campanha (ou a padrão da Meta).')}
+        ${cpRow('Saudação automática (opcional)', cpIn(`cpAdGreet_${i}_${j}`, c.whatsappGreeting || '', `maxlength="300" placeholder="Ex.: Olá! Como podemos ajudar?" ${dis}`), 'Só vale junto com a mensagem pré-preenchida. Sem saudação própria, vai "Olá! Como podemos ajudar?".')}` : '';
     return `
       <div class="cp-ad">
-        <div class="cp-card-head"><b>Anúncio ${j + 1}</b>
+        <div class="cp-card-head"><b>Anúncio ${j + 1}${i === CP_APPEND ? ' (novo)' : ''}</b>
           ${dis ? '' : `<button type="button" class="btn-danger-soft" onclick="cpRemoveAd(${i}, ${j})">Remover anúncio</button>`}</div>
         ${cpRow('Nome do anúncio', cpIn(`cpAdName_${i}_${j}`, ad.name || '', `placeholder="Ex.: 04.11.2026 AD01" ${dis}`), 'A Meta recebe este nome, sem sufixo automático.')}
-        <div class="fm-row"><label class="modal-label">Imagem (JPG ou PNG, até 5 MB)</label>
+        ${cpRow('Tipo de criativo', `<select class="modal-input" id="cpAdMedia_${i}_${j}" onchange="cpRefresh()" style="max-width:260px;" ${dis}>${cpOpt({ image:'Imagem', video:'Vídeo' }, isVideo ? 'video' : 'image')}</select>`)}
+        ${isVideo ? `<div class="fm-row"><label class="modal-label">Vídeo (MP4 ou MOV, até 512 MB)</label>
+          ${dis ? '' : `<input type="file" accept="video/mp4,video/quicktime,.mp4,.mov" id="cpVFile_${i}_${j}" onchange="cpVideoUpload(this, ${i}, ${j})">`}
+          <progress id="cpVProg_${i}_${j}" value="0" max="100" style="display:none;width:100%;margin-top:6px;"></progress>
+          <div class="fm-help cp-vstatus" id="cpVStatus_${i}_${j}" data-video="${escapeAttr(c.videoId || '')}">${c.videoId ? 'Vídeo enviado. Conferindo na Meta…' : 'Nenhum vídeo ainda. Vertical 9:16, 1080x1920, de preferência MP4 H.264 e até 30 s.'}</div>
+          <div class="fm-help cp-vwarn" id="cpVWarn_${i}_${j}" style="color:#b45309;"></div></div>` : `<div class="fm-row"><label class="modal-label">Imagem (JPG ou PNG, até 5 MB)</label>
           ${dis ? '' : `<input type="file" accept="image/jpeg,image/png" id="cpFile_${i}_${j}" onchange="cpUpload(this, ${i}, ${j})">`}
           <div class="fm-help cp-img-status" id="cpImgStatus_${i}_${j}">${c.assetId ? 'Imagem enviada.' : 'Nenhuma imagem ainda. Formato quadrado (1080x1080) funciona melhor.'}</div>
-          <img class="cp-img" data-asset="${escapeAttr(c.assetId || '')}" style="display:none;" alt="Prévia da imagem do anúncio"></div>
+          <img class="cp-img" data-asset="${escapeAttr(c.assetId || '')}" style="display:none;" alt="Prévia da imagem do anúncio"></div>`}
         ${cpRow('Texto principal', `<textarea class="modal-input" id="cpAdPrimary_${i}_${j}" rows="4" ${dis}>${escapeHtml(c.primaryText || '')}</textarea>`)}
         <div class="fm-2col">
           ${cpRow('Título', cpIn(`cpAdHeadline_${i}_${j}`, c.headline || '', dis))}
           ${cpRow('Descrição (opcional)', cpIn(`cpAdDesc_${i}_${j}`, c.description || '', dis))}
         </div>
         ${linkRow}
+        ${wppRow}
       </div>`;
   }
   function cpMetaSetsHtml(s, dis){
@@ -10007,8 +10060,9 @@
       const customFields = custom ? `
         <div class="fm-2col">
           ${cpRow('Países deste conjunto', cpIn(`cpSetCountries_${i}`, (a.countries || []).join(', '), dis))}
-          ${cpRow('Cidades deste conjunto', `<textarea class="modal-input" id="cpSetCities_${i}" rows="2" ${dis}>${escapeHtml(cpLines(a.cities))}</textarea>`, 'Em branco, o conjunto não restringe por cidade.')}
+          ${cpRow('Cidades deste conjunto', `<textarea class="modal-input" id="cpSetCities_${i}" rows="2" ${dis}>${escapeHtml(cpLines(a.cities))}</textarea>${cpCitySearchHtml(`cpSetCities_${i}`, dis)}`, 'Em branco, o conjunto não restringe por cidade.')}
         </div>
+        ${cpRow('Quem entra na localização deste conjunto', `<select class="modal-input" id="cpSetLocTypes_${i}" style="max-width:420px;" ${dis}>${cpOpt(CP_LOC, (a.locationTypes && a.locationTypes.length ? a.locationTypes : ['home','recent']).join(','))}</select>`)}
         <div class="fm-2col">
           <div class="fm-2col">
             ${cpRow('Idade mín.', cpIn(`cpSetAgeMin_${i}`, a.ageMin ?? '', `type="number" min="18" max="65" ${dis}`))}
@@ -10029,13 +10083,14 @@
           ${cpRow('Interesses deste conjunto', `<textarea class="modal-input" id="cpSetInterests_${i}" rows="3" placeholder="Um por linha. Em branco, usa os interesses padrão da campanha." ${dis}>${escapeHtml(cpLines(a.interests))}</textarea>`)}
           <label class="fm-check" style="margin-top:6px;"><input type="checkbox" id="cpSetCustom_${i}" ${custom ? 'checked' : ''} onchange="cpRefresh()" ${dis}> Personalizar público e posicionamento só deste conjunto</label>
           ${customFields}
+          ${(set.ads || []).length ? '' : '<div class="fm-help">Conjunto sem anúncio por enquanto: será criado só com a estrutura (pausado).</div>'}
           ${(set.ads || []).map((ad, j) => cpMetaAdHtml(ad, i, j, dis, s.objective)).join('')}
           ${dis ? '' : `<div class="cp-actions" style="margin-top:8px;"><button type="button" class="btn-cancel" onclick="cpAddAd(${i})">+ Anúncio neste conjunto</button></div>`}
         </div>`;
     }).join('');
     return `
       <div class="cp-section">Conjuntos e anúncios (${sets.length} conjunto${sets.length === 1 ? '' : 's'}, ${nAds} anúncio${nAds === 1 ? '' : 's'})</div>
-      <div class="fm-help">Todos nascem pausados. O público e o posicionamento de cima valem para cada conjunto, salvo onde você personalizar. Dá para ter pelo menos dois conjuntos com dois anúncios cada.</div>
+      <div class="fm-help">Todos nascem pausados. O público e o posicionamento de cima valem para cada conjunto, salvo onde você personalizar. Dá para ter pelo menos dois conjuntos com dois anúncios cada. Um conjunto pode ficar sem anúncio: ele nasce pausado só com a estrutura e os anúncios entram depois, com a campanha já publicada.</div>
       ${cards}
       ${dis ? '' : `<button type="button" class="btn-add" onclick="cpAddSet()">+ Conjunto</button>`}`;
   }
@@ -10043,7 +10098,9 @@
     const eu = (s.audience.countries || []).some(c => CP_EU.includes(c));
     const multi = Array.isArray(s.adSets) && s.adSets.length > 0;
     const linkBlock = s.objective === 'mensagens'
-      ? '<div class="fm-help">Botão do anúncio: "Enviar mensagem" no WhatsApp.</div>'
+      ? `<div class="fm-help">Botão do anúncio: "Enviar mensagem" no WhatsApp.</div>
+        ${cpRow('Mensagem pré-preenchida no WhatsApp (opcional)', `<textarea class="modal-input" id="cpWppMsg" rows="2" maxlength="500" placeholder="Ex.: Olá, gostaria de saber mais sobre o iPhone 14" ${dis}>${escapeHtml(s.creative.whatsappMessage || '')}</textarea>`, multi ? 'Vale para os anúncios que não tiverem uma própria.' : 'Já aparece escrita no campo de mensagem quando a pessoa abre o WhatsApp.')}
+        ${cpRow('Saudação automática (opcional)', cpIn('cpWppGreet', s.creative.whatsappGreeting || '', `maxlength="300" placeholder="Ex.: Olá! Como podemos ajudar?" ${dis}`), 'Só vale junto com a mensagem pré-preenchida. Sem saudação própria, vai "Olá! Como podemos ajudar?".')}`
       : `<div class="fm-2col">
           ${cpRow('Link de destino', cpIn('cpLink', s.creative.link, `placeholder="https://" ${dis}`), multi ? 'Vale para os anúncios que não tiverem um link próprio.' : '')}
           ${cpRow('Botão', `<select class="modal-input" id="cpCta" ${dis}>${cpOpt(CP_CTA, s.creative.cta || 'LEARN_MORE')}</select>`)}
@@ -10066,8 +10123,9 @@
       <div class="fm-help">${multi ? 'Vale para todos os conjuntos. Interesses de um conjunto substituem esta lista quando você preenche o conjunto.' : 'Com cidades, o anúncio fica só nelas.'}</div>
       <div class="fm-2col">
         ${cpRow('Países', cpIn('cpCountries', (s.audience.countries || []).join(', '), `placeholder="BR" onchange="cpRefresh()" ${dis}`), 'Códigos de 2 letras, separados por vírgula. Ex.: BR, PT')}
-        ${cpRow('Cidades (opcional)', `<textarea class="modal-input" id="cpCities" rows="3" placeholder="Uma por linha. Ex.: São Paulo" ${dis}>${escapeHtml(cpLines(s.audience.cities))}</textarea>`, 'Com cidades, o anúncio fica só nelas.')}
+        ${cpRow('Cidades (opcional)', `<textarea class="modal-input" id="cpCities" rows="3" placeholder="Uma por linha. Ex.: São Caetano do Sul, SP" ${dis}>${escapeHtml(cpLines(s.audience.cities))}</textarea>${cpCitySearchHtml('cpCities', dis)}`, 'Com cidades, o anúncio fica só nelas. Se o nome existir em mais de um estado, escreva "Nome, UF" (ex.: Santo André, SP) ou use a busca, que mostra as opções.')}
       </div>
+      ${cpRow('Quem entra na localização', `<select class="modal-input" id="cpLocTypes" style="max-width:420px;" ${dis}>${cpOpt(CP_LOC, (s.audience.locationTypes && s.audience.locationTypes.length ? s.audience.locationTypes : ['home','recent']).join(','))}</select>`, 'O padrão da Meta é quem mora ou esteve recentemente nas cidades.')}
       <div class="fm-2col">
         <div class="fm-2col">
           ${cpRow('Idade mín.', cpIn('cpAgeMin', s.audience.ageMin, `type="number" min="18" max="65" ${dis}`))}
@@ -10077,6 +10135,7 @@
       </div>
       ${cpRow('Interesses padrão (opcional)', `<textarea class="modal-input" id="cpInterests" rows="2" placeholder="Um por linha. Ex.: Odontologia" ${dis}>${escapeHtml(cpLines(s.audience.interests))}</textarea>`, 'Buscamos cada termo na Meta na hora de publicar. O que não for encontrado fica de fora e aparece no aviso.')}
       <label class="fm-check" style="margin-top:6px;"><input type="checkbox" id="cpAdvantage" ${s.audience.advantage ? 'checked' : ''} ${dis}> Público Advantage+ (a Meta pode ir além do público acima)</label>
+      <div class="fm-help">Desligado (recomendado), idade e cidades são limites rígidos e a opção "alcançar mais pessoas" da Meta fica desligada.</div>
       ${eu ? `<div class="fm-2col" style="margin-top:8px;">
         ${cpRow('Beneficiário (União Europeia)', cpIn('cpDsaB', s.dsa.beneficiary, dis), 'Quem se beneficia do anúncio. Exigência da Meta para a UE.')}
         ${cpRow('Pagador (União Europeia)', cpIn('cpDsaP', s.dsa.payor, dis), 'Quem paga pelo anúncio.')}
@@ -10147,8 +10206,47 @@
         ${cpFeedbackHtml()}
         ${cpActionsHtml()}
         ${cpResultHtml()}
+        ${cpAppendHtml()}
         ${cpLogHtml()}
       </div>`;
+  }
+
+  // Campanha já publicada (pausada): dá para colocar anúncios novos num conjunto que ela já criou.
+  function cpAppendHtml(){
+    const d = CP.edit;
+    if (!d || d.platform !== 'meta' || d.status !== 'published' || !CP.data.capabilities.canPublish) return '';
+    const sets = ((d.publish && d.publish.created) || []).filter(c => c.type === 'adset');
+    if (!sets.length) return '';
+    if (!CP.append || CP.append.draftId !== d.id) CP.append = { draftId:d.id, adSetName:sets[0].name, ads:[] };
+    const ap = CP.append;
+    if (!sets.some(c => c.name === ap.adSetName)) ap.adSetName = sets[0].name;
+    const made = (d.appendedAds || []);
+    return `
+      <div class="cp-section">Adicionar anúncios a esta campanha</div>
+      <div class="fm-help">Cria só o criativo e o anúncio, pausados, dentro do conjunto escolhido. A campanha e o conjunto não mudam, e um nome que já existe no conjunto é recusado para não duplicar.</div>
+      ${cpRow('Conjunto', `<select class="modal-input" id="cpAppendSet" style="max-width:520px;">${sets.map(c => `<option value="${escapeAttr(c.name)}" ${c.name === ap.adSetName ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}</select>`)}
+      ${ap.ads.map((ad, j) => cpMetaAdHtml(ad, CP_APPEND, j, '', d.spec.objective)).join('')}
+      <div class="cp-actions" style="margin-top:8px;">
+        <button type="button" class="btn-cancel" onclick="cpAddAd(CP_APPEND)">+ Anúncio novo</button>
+        ${ap.ads.length ? '<button type="button" class="btn-report" onclick="cpAppendSubmit()">Adicionar à campanha (pausados)</button>' : ''}
+        <span class="cp-status" id="cpBusy">${CP.busy ? 'Aguarde…' : ''}</span></div>
+      ${made.length ? `<div class="fm-help" style="margin-top:6px;">Já adicionados por aqui: ${made.map(a => escapeHtml(a.name)).join(', ')}.</div>` : ''}`;
+  }
+  async function cpAppendSubmit(){
+    cpCollect();
+    const d = CP.edit, ap = CP.append, mock = CP.data.capabilities.mode === 'mock';
+    if (!ap || !ap.ads.length) return;
+    const text = `${mock ? 'SIMULAÇÃO (modo de teste, nada é enviado)\n\n' : ''}Adicionar ${ap.ads.length} anúncio(s) ao conjunto "${ap.adSetName}" da campanha ${d.name}?\n\nSão criados PAUSADOS. A campanha e o conjunto não mudam, e nada é gasto até alguém ativar no gerenciador.`;
+    if (!confirm(text)) return;
+    cpSetBusy(true);
+    try {
+      const out = await cpApi(`/drafts/${encodeURIComponent(d.id)}/append-ads`, { method:'POST', body:JSON.stringify({ adSetName:ap.adSetName, ads:ap.ads }) });
+      CP.append = null;
+      await cpAfter(out.draft, { kind:'ok', text:mock ? 'Simulação concluída. Nada foi enviado.' : `${out.appended.filter(c => c.type === 'ad').length} anúncio(s) adicionados pausados.`, problems:out.warnings });
+    } catch (err) {
+      if (err.body && err.body.draft) { CP.append = null; await cpAfter(err.body.draft, { kind:'err', text:err.message, problems:(err.body.partial || []).length ? [`Já criado (pausado): ${err.body.partial.map(c => `${c.name || c.type} ${c.id}`).join(', ')}. Confira no gerenciador antes de tentar de novo.`] : undefined }); }
+      else { CP.busy = false; CP.msg = { kind:'err', text:err.message, problems:err.problems }; cpRefresh(); }
+    }
   }
 
   function cpFeedbackHtml(){
@@ -10212,6 +10310,7 @@
   const cpVal = (id) => { const el = document.getElementById(id); return el ? el.value : undefined; };
   // Lê o formulário de volta para o rascunho em memória.
   function cpCollect(){
+    cpCollectAppend();
     const d = CP.edit; if (!d || ['publishing', 'published'].includes(d.status)) return;
     d.name = (cpVal('cpName') || '').trim();
     d.notes = cpVal('cpNotes') || '';
@@ -10224,6 +10323,7 @@
       if (cpVal('cpSpecial') !== undefined) s.specialAdCategory = cpVal('cpSpecial');
       s.budgetType = cpVal('cpBudgetType');
       s.audience = { countries:(cpVal('cpCountries') || '').split(/[,\s]+/).map(x => x.trim().toUpperCase()).filter(Boolean), cities:cpSplit(cpVal('cpCities')),
+        locationTypes:(cpVal('cpLocTypes') || (s.audience && s.audience.locationTypes || ['home','recent']).join(',')).split(','),
         ageMin:Number(cpVal('cpAgeMin')) || 18, ageMax:Number(cpVal('cpAgeMax')) || 65, gender:cpVal('cpGender'), interests:cpSplit(cpVal('cpInterests')),
         advantage:document.getElementById('cpAdvantage').checked };
       if (cpVal('cpDsaB') !== undefined) s.dsa = { beneficiary:cpVal('cpDsaB'), payor:cpVal('cpDsaP') };
@@ -10233,6 +10333,7 @@
         s.creative.primaryText = cpVal('cpPrimary') || ''; s.creative.headline = cpVal('cpHeadline') || ''; s.creative.description = cpVal('cpDesc') || '';
       }
       if (cpVal('cpLink') !== undefined) { s.creative.link = cpVal('cpLink'); s.creative.cta = cpVal('cpCta'); }
+      if (cpVal('cpWppMsg') !== undefined) { s.creative.whatsappMessage = cpVal('cpWppMsg') || ''; s.creative.whatsappGreeting = cpVal('cpWppGreet') || ''; }
       const optOut = document.getElementById('cpOptOutCreative');
       if (optOut) { if (optOut.checked) s.creativeEnhancements = 'opt_out'; else delete s.creativeEnhancements; }
       if (Array.isArray(s.adSets) && s.adSets.length && document.getElementById('cpSetName_0')) cpCollectSets(s);
@@ -10246,6 +10347,41 @@
       s.path1 = cpVal('cpPath1') || ''; s.path2 = cpVal('cpPath2') || '';
     }
   }
+  // Lê um anúncio da tela (i = conjunto, ou CP_APPEND para os anúncios novos de campanha já publicada).
+  function cpCollectAd(ad, i, j){
+    const prev = ad.creative || {};
+    ad.name = (cpVal(`cpAdName_${i}_${j}`) || '').trim();
+    // Imagem OU vídeo. Sem o seletor na tela, mantém o que o anúncio já tinha.
+    const media = cpVal(`cpAdMedia_${i}_${j}`);
+    const isVideo = media ? media === 'video' : !!prev.videoId;
+    ad.creative = {
+      assetId: isVideo ? '' : (prev.assetId || ''),
+      videoId: isVideo ? (prev.videoId || '') : '',
+      primaryText: cpVal(`cpAdPrimary_${i}_${j}`) || '',
+      headline: cpVal(`cpAdHeadline_${i}_${j}`) || '',
+      description: cpVal(`cpAdDesc_${i}_${j}`) || '',
+    };
+    const link = cpVal(`cpAdLink_${i}_${j}`);
+    const cta = cpVal(`cpAdCta_${i}_${j}`);
+    if (link) ad.creative.link = link;
+    if (cta) ad.creative.cta = cta;
+    const wpp = cpVal(`cpAdWpp_${i}_${j}`);
+    if (wpp !== undefined) {
+      if (wpp.trim()) ad.creative.whatsappMessage = wpp.trim();
+      const greet = (cpVal(`cpAdGreet_${i}_${j}`) || '').trim();
+      if (greet) ad.creative.whatsappGreeting = greet;
+    } else {
+      if (prev.whatsappMessage) ad.creative.whatsappMessage = prev.whatsappMessage;
+      if (prev.whatsappGreeting) ad.creative.whatsappGreeting = prev.whatsappGreeting;
+    }
+  }
+  function cpCollectAppend(){
+    const ap = CP.append, d = CP.edit;
+    if (!ap || !d || ap.draftId !== d.id) return;
+    const sel = cpVal('cpAppendSet');
+    if (sel !== undefined) ap.adSetName = sel;
+    ap.ads.forEach((ad, j) => cpCollectAd(ad, CP_APPEND, j));
+  }
   function cpCollectSets(s){
     s.adSets.forEach((set, i) => {
       set.name = (cpVal(`cpSetName_${i}`) || '').trim();
@@ -10255,6 +10391,7 @@
         if (!document.getElementById(`cpSetCountries_${i}`)) {
           set.audience = {
             countries: (s.audience.countries || []).slice(), cities: (s.audience.cities || []).slice(),
+            locationTypes: (s.audience.locationTypes || ['home', 'recent']).slice(),
             ageMin: s.audience.ageMin, ageMax: s.audience.ageMax, gender: s.audience.gender, interests, advantage: !!s.audience.advantage,
           };
           set.placements = { mode: s.placements.mode, positions: (s.placements.positions || []).slice() };
@@ -10264,6 +10401,7 @@
           set.audience = {
             countries: (cpVal(`cpSetCountries_${i}`) || '').split(/[,\s]+/).map(x => x.trim().toUpperCase()).filter(Boolean),
             cities: cpSplit(cpVal(`cpSetCities_${i}`)),
+            locationTypes: (cpVal(`cpSetLocTypes_${i}`) || (set.audience && set.audience.locationTypes && set.audience.locationTypes.join(',')) || 'home,recent').split(','),
             ageMin: Number(cpVal(`cpSetAgeMin_${i}`)) || 18, ageMax: Number(cpVal(`cpSetAgeMax_${i}`)) || 65,
             gender: cpVal(`cpSetGender_${i}`) || 'all', interests,
             advantage: !!(document.getElementById(`cpSetAdvantage_${i}`) && document.getElementById(`cpSetAdvantage_${i}`).checked),
@@ -10277,20 +10415,7 @@
         set.audience = { interests };
         delete set.placements;
       }
-      (set.ads || []).forEach((ad, j) => {
-        const prev = ad.creative || {};
-        ad.name = (cpVal(`cpAdName_${i}_${j}`) || '').trim();
-        ad.creative = {
-          assetId: prev.assetId || '',
-          primaryText: cpVal(`cpAdPrimary_${i}_${j}`) || '',
-          headline: cpVal(`cpAdHeadline_${i}_${j}`) || '',
-          description: cpVal(`cpAdDesc_${i}_${j}`) || '',
-        };
-        const link = cpVal(`cpAdLink_${i}_${j}`);
-        const cta = cpVal(`cpAdCta_${i}_${j}`);
-        if (link) ad.creative.link = link;
-        if (cta) ad.creative.cta = cta;
-      });
+      (set.ads || []).forEach((ad, j) => cpCollectAd(ad, i, j));
     });
   }
   function cpEnableMulti(){
@@ -10321,22 +10446,22 @@
     sets.splice(i, 1);
     cpRefresh();
   }
+  // Lista de anúncios de um conjunto do rascunho, ou os anúncios novos de uma campanha publicada.
+  const cpAdsOf = (i) => (i === CP_APPEND ? CP.append.ads : CP.edit.spec.adSets[i].ads);
   function cpAddAd(i){
     cpCollect();
-    const ads = CP.edit.spec.adSets[i].ads;
+    const ads = cpAdsOf(i);
     if (ads.length >= CP_MAX_ADS) { alert(`Dá para criar até ${CP_MAX_ADS} anúncios neste conjunto.`); return; }
     ads.push({ name:'', creative:{} });
     cpRefresh();
   }
   function cpRemoveAd(i, j){
     cpCollect();
-    const ads = CP.edit.spec.adSets[i].ads;
-    if (ads.length <= 1) { alert('O conjunto precisa de pelo menos um anúncio.'); return; }
-    ads.splice(j, 1);
+    cpAdsOf(i).splice(j, 1);
     cpRefresh();
   }
   // Campos que mudam o formulário (objetivo, tipo de orçamento etc.): relê e redesenha.
-  function cpRefresh(){ cpCollect(); const y = window.scrollY; document.getElementById('cpEditor').innerHTML = cpEditorHtml(); cpLoadImage(); window.scrollTo(0, y); }
+  function cpRefresh(){ cpCollect(); const y = window.scrollY; document.getElementById('cpEditor').innerHTML = cpEditorHtml(); cpLoadImage(); cpLoadVideos(); window.scrollTo(0, y); }
 
   function cpSetBusy(on){ CP.busy = on; const el = document.getElementById('cpBusy'); if (el) el.textContent = on ? 'Aguarde…' : ''; document.querySelectorAll('#cpEditor button').forEach(b => b.disabled = on); }
   async function cpAfter(draft, msg){
@@ -10417,9 +10542,10 @@
       try {
         const a = await cpApi('/assets', { method:'POST', body:JSON.stringify({ name:f.name, dataUrl:r.result }) });
         if (typeof si === 'number') {
-          const ad = CP.edit.spec.adSets[si].ads[ai];
+          const ad = cpAdsOf(si)[ai];
           ad.creative = ad.creative || {};
           ad.creative.assetId = a.id;
+          ad.creative.videoId = '';
           const img = input.parentElement && input.parentElement.querySelector('img.cp-img');
           if (img) img.dataset.asset = a.id;
         } else {
@@ -10427,11 +10553,102 @@
           const img = document.getElementById('cpImg');
           if (img) img.dataset.asset = a.id;
         }
-        st.textContent = `Imagem enviada (${Math.round(a.size / 1024)} KB). Salve o rascunho para guardar.`;
+        st.textContent = `Imagem enviada (${Math.round(a.size / 1024)} KB).${si === CP_APPEND ? '' : ' Salve o rascunho para guardar.'}`;
         cpLoadImage();
       } catch (err) { st.textContent = err.message; }
     };
     r.readAsDataURL(f);
+  }
+  /* ---------- Vídeo do anúncio ----------
+     O arquivo vai em pedaços de 4 MB para o Sistema, que repassa à Meta. Só vira anúncio depois
+     que a Meta termina de processar. Nada é criado nem gasto aqui: é só a biblioteca da conta. */
+  function cpVideoLine(v){
+    const parts = [];
+    if (v.durationSec != null) parts.push(`${Math.round(v.durationSec)} s`);
+    if (v.width && v.height) parts.push(`${v.width}x${v.height}`);
+    if (v.codec) parts.push(v.codec === 'hevc' ? 'HEVC' : v.codec === 'h264' ? 'H.264' : v.codec);
+    const state = v.status === 'ready' ? 'Pronto na Meta.' : v.status === 'error' ? `Erro: ${v.error || 'a Meta não conseguiu processar o vídeo.'}` : `Processando na Meta${v.progress != null ? ` (${Math.round(v.progress)}%)` : ''}…`;
+    return `Vídeo "${v.name}"${parts.length ? ` (${parts.join(', ')})` : ''}. ${state}`;
+  }
+  function cpPaintVideo(box, v){
+    if (!box) return;
+    box.textContent = cpVideoLine(v);
+    const warn = document.getElementById(box.id.replace('cpVStatus_', 'cpVWarn_'));
+    if (warn) warn.innerHTML = (v.warnings || []).map(w => `<div>Atenção: ${escapeHtml(w)}</div>`).join('');
+  }
+  async function cpVideoUpload(input, si, ai){
+    const f = input.files && input.files[0]; if (!f) return;
+    const st = document.getElementById(`cpVStatus_${si}_${ai}`);
+    const bar = document.getElementById(`cpVProg_${si}_${ai}`);
+    if (!st) return;
+    if (!/\.(mp4|mov)$/i.test(f.name)) { st.textContent = 'Use um vídeo MP4 ou MOV.'; input.value = ''; return; }
+    if (f.size > CP_MAX_VIDEO) { st.textContent = 'Vídeo acima de 512 MB. Comprima ou corte antes de enviar.'; input.value = ''; return; }
+    input.disabled = true;
+    if (bar) { bar.style.display = 'block'; bar.value = 0; }
+    let uploadId = null;
+    try {
+      st.textContent = 'Preparando o envio…';
+      const s = await cpApi('/video-uploads', { method:'POST', body:JSON.stringify({ name:f.name, size:f.size, mime:f.type }) });
+      uploadId = s.uploadId;
+      let off = 0;
+      while (off < f.size) {
+        const end = Math.min(off + s.chunkSize, f.size);
+        let ok = false, lastErr = null;
+        for (let tentativa = 0; tentativa < 3 && !ok; tentativa++) {
+          try {
+            const res = await fetch(cpUrl(`/video-uploads/${encodeURIComponent(uploadId)}/chunk?offset=${off}`), { method:'POST', headers:{ ...authHeaders(), 'Content-Type':'application/octet-stream' }, body:f.slice(off, end) });
+            if (res.status === 401) { logout(); throw new Error('Sessão expirada.'); }
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) { const e = new Error(json.error || `Erro ${res.status}`); e.status = res.status; throw e; }
+            ok = true;
+          } catch (err) {
+            lastErr = err;
+            if (err.status) break; // o servidor respondeu: repetir não ajuda
+            await new Promise(r => setTimeout(r, 1500 * (tentativa + 1)));
+          }
+        }
+        if (!ok) throw lastErr || new Error('Falha de rede no envio do vídeo.');
+        off = end;
+        const pct = Math.round((off / f.size) * 100);
+        st.textContent = `Enviando o vídeo… ${pct}%`;
+        if (bar) bar.value = pct;
+      }
+      st.textContent = 'Finalizando o envio na Meta…';
+      const v = await cpApi(`/video-uploads/${encodeURIComponent(uploadId)}/finish`, { method:'POST', body:'{}' });
+      const ad = cpAdsOf(si)[ai];
+      ad.creative = ad.creative || {};
+      ad.creative.videoId = v.id; ad.creative.assetId = '';
+      CP.videos = CP.videos || {}; CP.videos[v.id] = v;
+      st.dataset.video = v.id;
+      cpPaintVideo(st, v);
+      if (si !== CP_APPEND) st.textContent += ' Salve o rascunho para guardar.';
+      if (v.status !== 'ready') cpPollVideos();
+    } catch (err) {
+      if (uploadId) { try { await cpApi(`/video-uploads/${encodeURIComponent(uploadId)}`, { method:'DELETE' }); } catch (e) { /* sessão some sozinha */ } }
+      st.textContent = err.message;
+    } finally {
+      input.disabled = false; input.value = '';
+      if (bar) bar.style.display = 'none';
+    }
+  }
+  // Mostra nome, duração, codec e situação de cada vídeo dos anúncios e repete até ficar pronto.
+  async function cpLoadVideos(){
+    if (!CP.edit || CP.edit.platform !== 'meta') return;
+    CP.videos = CP.videos || {};
+    const boxes = [...document.querySelectorAll('#cpEditor .cp-vstatus')].filter(b => b.dataset.video);
+    await Promise.all(boxes.map(async (box) => {
+      const id = box.dataset.video;
+      if (!CP.videos[id] || CP.videos[id].status === 'processing') {
+        try { CP.videos[id] = await cpApi(`/videos/${encodeURIComponent(id)}`); }
+        catch (err) { box.textContent = err.status === 404 ? 'Esse vídeo não foi encontrado. Envie de novo.' : err.message; return; }
+      }
+      cpPaintVideo(box, CP.videos[id]);
+    }));
+    if (boxes.some(b => CP.videos[b.dataset.video] && CP.videos[b.dataset.video].status === 'processing')) cpPollVideos();
+  }
+  function cpPollVideos(){
+    clearTimeout(CP.videoTimer);
+    CP.videoTimer = setTimeout(() => { if (document.getElementById('cpEditor')) cpLoadVideos(); }, 5000);
   }
   // A imagem precisa do login, então buscamos com o token e mostramos como blob.
   async function cpLoadImage(){
