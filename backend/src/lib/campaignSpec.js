@@ -15,7 +15,7 @@ const META_OBJECTIVES = {
   alcance: 'Alcance / reconhecimento',
 };
 const META_CTAS = ['LEARN_MORE', 'SHOP_NOW', 'SIGN_UP', 'CONTACT_US', 'BOOK_TRAVEL', 'GET_QUOTE', 'SUBSCRIBE', 'ORDER_NOW', 'WHATSAPP_MESSAGE', 'APPLY_NOW', 'DOWNLOAD'];
-const META_POSITIONS = ['facebook_feed', 'facebook_stories', 'facebook_reels', 'instagram_feed', 'instagram_stories', 'instagram_reels', 'instagram_explore'];
+const META_POSITIONS = ['facebook_feed', 'facebook_stories', 'facebook_reels', 'instagram_feed', 'instagram_stories', 'instagram_reels'];
 const SPECIAL_CATEGORIES = ['NONE', 'HOUSING', 'EMPLOYMENT', 'FINANCIAL_PRODUCTS_SERVICES'];
 // Eventos do pixel que o conjunto pode otimizar (custom_event_type da Meta).
 const META_CONVERSION_EVENTS = [
@@ -153,6 +153,8 @@ function sanitizeCreative(c = {}, partial = false) {
   const full = {
     assetId: str(String(c.assetId ?? ''), 64),
     videoId: str(String(c.videoId ?? ''), 64),
+    whatsappMessage: str(c.whatsappMessage, 500),
+    whatsappGreeting: str(c.whatsappGreeting, 300),
     primaryText: str(c.primaryText, 2000),
     headline: str(c.headline, 255),
     description: str(c.description, 255),
@@ -163,6 +165,8 @@ function sanitizeCreative(c = {}, partial = false) {
   const patch = {};
   if (c.assetId !== undefined) patch.assetId = full.assetId;
   if (c.videoId !== undefined) patch.videoId = full.videoId;
+  if (c.whatsappMessage !== undefined) patch.whatsappMessage = full.whatsappMessage;
+  if (c.whatsappGreeting !== undefined) patch.whatsappGreeting = full.whatsappGreeting;
   if (c.primaryText !== undefined) patch.primaryText = full.primaryText;
   if (c.headline !== undefined) patch.headline = full.headline;
   if (c.description !== undefined) patch.description = full.description;
@@ -186,6 +190,8 @@ function creativeFrom(input = {}) {
   return sanitizeCreative({
     assetId: c.assetId ?? input.assetId,
     videoId: c.videoId ?? input.videoId,
+    whatsappMessage: c.whatsappMessage ?? input.whatsappMessage,
+    whatsappGreeting: c.whatsappGreeting ?? input.whatsappGreeting,
     primaryText: c.primaryText ?? input.primaryText,
     headline: c.headline ?? input.headline,
     description: c.description ?? input.description,
@@ -260,6 +266,12 @@ function isAbo(spec) {
   return spec.adSets.every((s) => s && s.budget > 0);
 }
 
+// Algum anúncio no rascunho? (Sem anúncio nenhum, só campanha e conjuntos, a Página não é exigida.)
+function hasAnyAd(spec) {
+  if (!usesAdSets(spec)) return true;
+  return spec.adSets.some((s) => s && s.ads && s.ads.length);
+}
+
 function isStructureOnly(spec) {
   return !!(spec && spec.structureOnly === true);
 }
@@ -287,7 +299,7 @@ function mergePlacements(base, patch) {
 function mergeCreative(base, patch) {
   const out = { ...base };
   if (!patch) return out;
-  for (const k of ['assetId', 'videoId', 'primaryText', 'headline', 'description', 'cta', 'link']) {
+  for (const k of ['assetId', 'videoId', 'whatsappMessage', 'whatsappGreeting', 'primaryText', 'headline', 'description', 'cta', 'link']) {
     if (typeof patch[k] === 'string' && patch[k]) out[k] = patch[k];
   }
   // O anúncio é imagem OU vídeo. O que o anúncio define vence o que a campanha trazia.
@@ -365,6 +377,38 @@ function collectVideoIds(spec, campaignName = '') {
   return ids;
 }
 
+// Criativo final de um anúncio: o que o anúncio define vence o que a campanha traz.
+function resolveAdCreative(spec, ad) {
+  return mergeCreative(spec.creative || sanitizeCreative({}), (ad && ad.creative) || {});
+}
+
+// Anúncios novos para um conjunto já publicado. Devolve { ads, problems }.
+function prepareAppendAds(spec, ads, { existingNames = [], account } = {}) {
+  const problems = [];
+  const clean = (Array.isArray(ads) ? ads : []).slice(0, MAX_ADS_PER_SET).map(sanitizeAd).filter(Boolean);
+  if (!clean.length) problems.push('Inclua pelo menos um anúncio para adicionar.');
+  const taken = new Set(existingNames.map((n) => String(n).trim().toLowerCase()));
+  const seen = new Set();
+  clean.forEach((ad, j) => {
+    const label = ad.name ? `anúncio "${ad.name}"` : `anúncio ${j + 1}`;
+    const c = resolveAdCreative(spec, ad);
+    if (!ad.name) problems.push(`Dê um nome para o ${label}.`);
+    else if (taken.has(ad.name.toLowerCase()) || seen.has(ad.name.toLowerCase())) problems.push(`Já existe um anúncio chamado "${ad.name}" nesta campanha. Use outro nome para não duplicar.`);
+    seen.add((ad.name || '').toLowerCase());
+    if (!c.assetId && !c.videoId) problems.push(`Envie a imagem ou o vídeo do ${label}.`);
+    if (c.assetId && c.videoId) problems.push(`O ${label} usa imagem ou vídeo, não os dois. Tire um deles.`);
+    if (!c.primaryText) problems.push(`Escreva o texto principal do ${label}.`);
+    if (!c.headline) problems.push(`Escreva o título do ${label}.`);
+    if (spec.objective !== 'mensagens' && !isUrl(c.link)) problems.push(`Informe o link de destino do ${label} (começando com https://).`);
+  });
+  if (account) {
+    const m = account.meta || {};
+    if (!m.adAccountId) problems.push('Este cliente não tem conta de anúncios da Meta cadastrada (aba Integrações).');
+    if (!m.pageId) problems.push('Este cliente não tem a Página do Facebook cadastrada (aba Integrações).');
+  }
+  return { ads: clean, problems };
+}
+
 function describeMissingVideos(spec, campaignName, missingIds) {
   const missing = new Set(missingIds || []);
   if (!missing.size) return [];
@@ -437,7 +481,7 @@ function validateMeta(spec, { account } = {}) {
       if (set.audience.ageMin > set.audience.ageMax) e.push(`No ${setLabel}, a idade mínima é maior que a máxima.`);
       if (set.placements.mode === 'manual' && !set.placements.positions.length) e.push(`No ${setLabel}, escolha pelo menos um posicionamento.`);
       if (audienceNeedsDsa(set.audience)) needsDsa = true;
-      if (!set.ads.length && !isStructureOnly(spec)) e.push(`O ${setLabel} precisa de pelo menos um anúncio.`);
+      // Conjunto sem anúncio é permitido: nasce pausado só com a estrutura e os anúncios entram depois.
       set.ads.forEach((ad, j) => {
         const adLabel = ad.name ? `anúncio "${ad.name}"` : `anúncio ${j + 1} do ${setLabel}`;
         if (!ad.name) e.push(`Dê um nome para o ${adLabel}.`);
@@ -458,7 +502,7 @@ function validateMeta(spec, { account } = {}) {
     const m = account.meta || {};
     if (!m.adAccountId) e.push('Este cliente não tem conta de anúncios da Meta cadastrada (aba Integrações).');
     // structureOnly cria só campanha e conjuntos, sem Página no criativo.
-    if (!m.pageId && !isStructureOnly(spec)) e.push('Este cliente não tem a Página do Facebook cadastrada (aba Integrações).');
+    if (!m.pageId && !isStructureOnly(spec) && hasAnyAd(spec)) e.push('Este cliente não tem a Página do Facebook cadastrada (aba Integrações).');
   }
   return e;
 }
@@ -524,5 +568,5 @@ module.exports = {
   sanitize, validate, sanitizeMeta, sanitizeGoogle, validateMeta, validateGoogle, todaySP,
   usesAdSets, isAbo, isStructureOnly, audienceNeedsDsa, expandMetaPlan, collectAssetIds, describeMissingAssets,
   META_OBJECTIVES, META_CTAS, META_POSITIONS, META_CONVERSION_EVENTS, SPECIAL_CATEGORIES, GOOGLE_COUNTRIES, LANGUAGES, EU,
-  MAX_AD_SETS, MAX_ADS_PER_SET, collectVideoIds, describeMissingVideos, META_LOCATION_TYPES, parseCityRef, BR_STATES,
+  MAX_AD_SETS, MAX_ADS_PER_SET, collectVideoIds, describeMissingVideos, resolveAdCreative, prepareAppendAds, adOptsOut, hasAnyAd, META_LOCATION_TYPES, parseCityRef, BR_STATES,
 };

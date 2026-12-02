@@ -277,6 +277,95 @@ router.post('/drafts/:id/publish', async (req, res) => {
   res.status(draft.status === 'published' ? 200 : 502).json(draft);
 });
 
+// Imagens e vídeos dos anúncios novos (os que entram numa campanha já publicada).
+async function loadAppendAssets(account, draft, ads) {
+  const images = {};
+  const videos = {};
+  const problems = [];
+  for (const ad of ads) {
+    const c = spec.resolveAdCreative(draft.spec, ad);
+    if (c.assetId && !images[c.assetId]) {
+      const img = await store.getAsset(account.id, c.assetId);
+      if (!img) problems.push(`A imagem do anúncio "${ad.name}" não foi encontrada. Envie de novo.`);
+      else images[c.assetId] = img;
+    }
+    if (c.videoId && !videos[c.videoId]) {
+      let rec = await store.getVideo(account.id, c.videoId);
+      if (!rec) { problems.push(`O vídeo do anúncio "${ad.name}" não foi encontrado. Envie de novo.`); continue; }
+      rec = await refreshVideo(account, rec);
+      videos[c.videoId] = rec;
+      if (rec.status === 'error') problems.push(`O vídeo "${rec.name}" deu erro no processamento da Meta. Converta para MP4 H.264 e envie de novo.`);
+      else if (rec.status !== 'ready') problems.push(`O vídeo "${rec.name}" ainda está sendo processado pela Meta. Espere ele ficar pronto e tente de novo.`);
+    }
+  }
+  return { images, videos, problems };
+}
+
+// Nomes de anúncio que a campanha já tem (publicados, ou criados antes por aqui). Base do "sem duplicar".
+function takenAdNames(draft) {
+  const names = [];
+  const plan = spec.expandMetaPlan(draft.spec, draft.name);
+  plan.adSets.forEach((set) => set.ads.forEach((ad) => names.push(ad.name)));
+  (draft.appendedAds || []).forEach((a) => names.push(a.name));
+  ((draft.publish && draft.publish.created) || []).filter((c) => c.type === 'ad').forEach((c) => names.push(c.name));
+  return names;
+}
+
+// POST /drafts/:id/append-ads {adSetName, ads:[{name, creative}]} : só admin, só em campanha já publicada.
+// Cria só criativo + anúncio PAUSADOS dentro de um conjunto que a campanha já criou. Não duplica.
+router.post('/drafts/:id/append-ads', async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Só o administrador adiciona anúncios a uma campanha publicada.' });
+  const account = await loadClient(req, res);
+  if (!account) return;
+  const draft = await store.get(account.id, req.params.id);
+  if (!draft) return res.status(404).json({ error: 'Rascunho não encontrado.' });
+  if (draft.platform !== 'meta') return res.status(400).json({ error: 'Adicionar anúncios depois de publicar só existe para campanhas da Meta.' });
+  if (draft.status !== 'published') {
+    return res.status(409).json({ error: draft.status === 'publishing' ? 'Essa campanha está em publicação. Espere terminar.' : 'Só dá para adicionar anúncios a uma campanha já publicada (pausada).' });
+  }
+  const adSetName = clean(req.body.adSetName, 400);
+  const sets = ((draft.publish && draft.publish.created) || []).filter((c) => c.type === 'adset');
+  if (!sets.some((c) => c.name === adSetName)) {
+    return res.status(422).json({ error: 'Escolha um conjunto que esta campanha já criou.', problems: ['Escolha um conjunto que esta campanha já criou.'] });
+  }
+  const prepared = spec.prepareAppendAds(draft.spec, req.body.ads, { existingNames: takenAdNames(draft), account });
+  const assets = await loadAppendAssets(account, draft, prepared.ads);
+  const problems = [...prepared.problems, ...assets.problems];
+  if (problems.length) return res.status(422).json({ error: 'Os anúncios novos têm pendências.', problems });
+  const ready = publisher.readiness('meta');
+  if (!ready.ok) return res.status(409).json({ error: `Publicação real desligada. Falta configurar: ${ready.missing.join(', ')}.`, missing: ready.missing });
+
+  // Trava: um envio por vez por campanha (dois cliques não duplicam anúncio).
+  draft.status = 'publishing';
+  const locked = await store.save(account.id, draft, ['published']);
+  if (!locked) return res.status(409).json({ error: 'Essa campanha já está recebendo anúncios. Espere terminar.' });
+
+  let status = 200;
+  let body;
+  try {
+    const result = await publisher.appendAds(draft, account, { adSetName, ads: prepared.ads, images: assets.images, videos: assets.videos });
+    const adsMade = result.created.filter((c) => c.type === 'ad');
+    draft.appendedAds = [...(draft.appendedAds || []), ...adsMade.map((c) => ({ name: c.name, adSetName, id: c.id, at: new Date().toISOString(), ...who(req) }))];
+    draft.publish = { ...draft.publish, created: [...(draft.publish.created || []), ...result.created], ids: { ...(draft.publish.ids || {}) } };
+    draft.log.push(logEntry(req, result.mock ? 'adicionou anúncios (simulação, nada enviado)' : 'adicionou anúncios PAUSADOS', `${adSetName}: ${publishSummary(result)}`));
+    body = { appended: result.created, warnings: result.warnings || [], mock: result.mock, requests: result.requests };
+  } catch (err) {
+    console.error('Adicionar anúncios falhou:', err.message);
+    status = err.status && err.status >= 400 && err.status < 500 ? err.status : 502;
+    // O que a Meta chegou a criar fica anotado (pausado) e o nome fica "usado", pra uma nova tentativa não duplicar.
+    const partial = err.partialCreated || [];
+    const adsMade = partial.filter((c) => c.type === 'ad');
+    draft.appendedAds = [...(draft.appendedAds || []), ...adsMade.map((c) => ({ name: c.name, adSetName, id: c.id, at: new Date().toISOString(), ...who(req) }))];
+    if (partial.length) draft.publish = { ...draft.publish, created: [...(draft.publish.created || []), ...partial.map((c) => ({ ...c, adSetName }))] };
+    draft.log.push(logEntry(req, 'falhou ao adicionar anúncios', partial.length ? `${err.message} | criado (pausado): ${publishSummary({ created: partial })}` : err.message));
+    body = { error: err.message, partial };
+  }
+  draft.status = 'published';
+  draft.updatedAt = new Date().toISOString();
+  await store.save(account.id, draft, ['publishing']);
+  res.status(status).json({ ...body, draft });
+});
+
 // POST /assets {dataUrl, name} : imagem do criativo (JPG ou PNG, até 5 MB).
 router.post('/assets', async (req, res) => {
   const account = await loadClient(req, res);

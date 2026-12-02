@@ -139,7 +139,7 @@ app.post('/api/sync', requireAdminAuth, async (req, res) => {
   }
 });
 
-const RELEASE = '2026-12-02-video-localizacao';
+const RELEASE = '2026-12-02-whatsapp-anuncios';
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',

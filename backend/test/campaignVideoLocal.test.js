@@ -168,7 +168,7 @@ test('vídeo vira video_data com miniatura, botão e url_tags no criativo, e tud
     assert.strictEqual(a.daily_budget, undefined, 'CBO: verba só na campanha');
     const t = a.targeting;
     assert.deepStrictEqual(plain(t.publisher_platforms), ['instagram']);
-    assert.deepStrictEqual(plain(t.instagram_positions).sort(), ['explore', 'reels', 'story', 'stream']);
+    assert.deepStrictEqual(plain(t.instagram_positions).sort(), ['reels', 'story', 'stream']);
     assert.strictEqual(t.facebook_positions, undefined);
     assert.strictEqual(t.age_min, 18);
     assert.strictEqual(t.age_max, 50);
@@ -292,9 +292,9 @@ test('na tela, o anúncio de vídeo mostra o envio de vídeo e o de imagem segue
     'const cpRow = (label, inner, help) => `<div>${label}${inner || ""}${help || ""}</div>`;',
     'const cpSplit = (v) => String(v || "").split("\\n").map(x => x.trim()).filter(Boolean);',
     'const cpVal = (id) => { const el = document.getElementById(id); return el ? el.value : undefined; };',
-    ...['escapeHtml', 'escapeAttr', 'cpMetaAdHtml', 'cpCollectSets'].map((n) => extractFn(html, n)),
+    ...['escapeHtml', 'escapeAttr', 'cpMetaAdHtml', 'cpCollectAd', 'cpCollectSets'].map((n) => extractFn(html, n)),
   ].join('\n');
-  const ctx = { CP_CTA: { LEARN_MORE: 'Saiba mais' }, document: { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] } };
+  const ctx = { CP_APPEND: 9999, CP_CTA: { LEARN_MORE: 'Saiba mais' }, document: { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] } };
   vm.createContext(ctx);
   vm.runInContext(script, ctx);
   const videoHtml = vm.runInContext('cpMetaAdHtml({ name: "V1", creative: { videoId: "vid-1" } }, 0, 0, "", "mensagens")', ctx);

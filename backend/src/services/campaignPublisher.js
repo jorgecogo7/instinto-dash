@@ -34,7 +34,6 @@ const OBJECTIVES = {
 const POSITION_MAP = {
   facebook_feed: ['facebook', 'feed'], facebook_stories: ['facebook', 'story'], facebook_reels: ['facebook', 'facebook_reels'],
   instagram_feed: ['instagram', 'stream'], instagram_stories: ['instagram', 'story'], instagram_reels: ['instagram', 'reels'],
-  instagram_explore: ['instagram', 'explore'],
 };
 
 // Qual modo vale agora e o que falta pra publicar de verdade.
@@ -233,9 +232,9 @@ function buildMetaRequests(draft, account, ctx) {
       if (isVideo) {
         const video = (ctx.videos || {})[ad.creative.videoId];
         if (!video) throw publishError(`O vídeo do anúncio "${ad.name || ai + 1}" não foi encontrado. Envie o vídeo de novo.`);
-        storySpec = storyForVideo(m, s.objective, ad.creative, video);
+        storySpec = storyForVideo(m, s.objective, ad.creative, video, (w) => ctx.warnings.push(w), ad.name || name);
       } else {
-        storySpec = storyFor(m, s.objective, ad.creative, `{${hashToken}}`, s.urlTags);
+        storySpec = storyFor(m, s.objective, ad.creative, `{${hashToken}}`, s.urlTags, (w) => ctx.warnings.push(w), ad.name || name);
       }
       const creativeParams = {
         name: (plan.legacy ? `${name} | Criativo` : `${ad.name} | Criativo`).slice(0, 255),
@@ -335,7 +334,32 @@ function targetingFor(set, ctx) {
   return targeting;
 }
 
-function storyFor(meta, objective, creative, hashToken, urlTags) {
+const DEFAULT_GREETING = 'Olá! Como podemos ajudar?';
+
+// Mensagem pré-preenchida do WhatsApp (anúncio que abre conversa): vai em page_welcome_message,
+// um JSON dentro de texto, no formato do editor visual da Meta (autofill_message).
+// O texto da saudação é o que a pessoa vê de resposta automática; sem um próprio usa o padrão.
+function welcomeMessage(creative, warn, adName) {
+  const content = String(creative.whatsappMessage || '').trim();
+  if (!content) return null;
+  let greeting = String(creative.whatsappGreeting || '').trim();
+  if (!greeting) {
+    greeting = DEFAULT_GREETING;
+    if (warn) warn(`Anúncio "${adName}": sem saudação própria no WhatsApp, usei "${DEFAULT_GREETING}". Dá para trocar no anúncio.`);
+  }
+  return JSON.stringify({
+    type: 'VISUAL_EDITOR',
+    version: 2,
+    landing_screen_type: 'welcome_message',
+    media_type: 'text',
+    text_format: {
+      customer_action_type: 'autofill_message',
+      message: { text: greeting, autofill_message: { content } },
+    },
+  });
+}
+
+function storyFor(meta, objective, creative, hashToken, urlTags, warn, adName) {
   const linkData = {
     image_hash: hashToken,
     message: creative.primaryText,
@@ -347,6 +371,8 @@ function storyFor(meta, objective, creative, hashToken, urlTags) {
   if (objective === 'mensagens') {
     linkData.link = 'https://api.whatsapp.com/send';
     linkData.call_to_action = { type: 'WHATSAPP_MESSAGE', value: { app_destination: 'WHATSAPP' } };
+    const welcome = welcomeMessage(creative, warn, adName);
+    if (welcome) linkData.page_welcome_message = welcome;
   } else {
     linkData.link = creative.link;
     if (creative.cta) linkData.call_to_action = { type: creative.cta, value: { link: creative.link } };
@@ -358,12 +384,14 @@ function storyFor(meta, objective, creative, hashToken, urlTags) {
 
 // Anúncio de vídeo: o vídeo já está na biblioteca da conta (envio feito antes) e a miniatura
 // é uma imagem da própria conta (image_hash). O botão é obrigatório em vídeo no Instagram.
-function storyForVideo(meta, objective, creative, video) {
+function storyForVideo(meta, objective, creative, video, warn, adName) {
   const vd = { video_id: video.metaId, image_hash: video.thumbHash };
   if (creative.primaryText) vd.message = creative.primaryText;
   if (creative.headline) vd.title = creative.headline;
   if (objective === 'mensagens') {
     vd.call_to_action = { type: 'WHATSAPP_MESSAGE', value: { app_destination: 'WHATSAPP' } };
+    const welcome = welcomeMessage(creative, warn, adName);
+    if (welcome) vd.page_welcome_message = welcome;
   } else {
     vd.call_to_action = { type: creative.cta || 'LEARN_MORE', value: { link: creative.link } };
   }
@@ -410,9 +438,9 @@ function planLookups(draft) {
   return { cities, interests, countryOf };
 }
 
-async function resolveMetaContext(draft, account, live, videos = {}) {
+async function resolveMetaContext(draft, account, live, videos = {}, opts = {}) {
   const warnings = [];
-  const { cities, interests, countryOf } = planLookups(draft);
+  const { cities, interests, countryOf } = opts.skipTargeting ? { cities: [], interests: [], countryOf: () => 'BR' } : planLookups(draft);
   const videoIds = spec.isStructureOnly(draft.spec) ? [] : spec.collectVideoIds(draft.spec, draft.name);
   const note = (rec) => {
     (rec.warnings || []).forEach((w) => warnings.push(`Vídeo "${rec.name}": ${w}`));
@@ -434,7 +462,7 @@ async function resolveMetaContext(draft, account, live, videos = {}) {
   }
   const act = metaService.normalizeAdAccountId(account.meta.adAccountId);
   const info = await metaRequest('GET', act, { fields: 'currency,timezone_offset_hours_utc,account_status' });
-  if (info.currency && info.currency !== draft.currency) {
+  if (!opts.skipTargeting && info.currency && info.currency !== draft.currency) {
     throw publishError(`A conta da Meta está em ${info.currency}, mas o rascunho foi feito em ${draft.currency}. Ajuste o orçamento antes de publicar.`);
   }
   const resolved = await cityLookup.resolveCities(cities, countryOf);
@@ -497,35 +525,9 @@ async function noteCreativeOptOut(creativeId, warnings) {
   }
 }
 
-async function publishMeta(draft, account, images, live, videos = {}) {
-  const ctx = await resolveMetaContext(draft, account, live, videos);
-  const requests = buildMetaRequests(draft, account, ctx);
-  const { vars: imageVars } = imagePlaceholders(draft, live ? images : null);
-  if (!live) {
-    const ids = {};
-    const created = [];
-    const vars = {};
-    const assetIds = spec.collectAssetIds(draft.spec, draft.name);
-    const plan = spec.expandMetaPlan(draft.spec, draft.name);
-    const single = plan.adSets.length === 1 && plan.adSets[0].ads.length === 1;
-    assetIds.forEach((id, i) => {
-      const token = single ? 'image_base64' : `imgb64_${i}`;
-      const img = images && images[id];
-      const kb = img && img.size ? Math.round(img.size / 1024) : 0;
-      vars[token] = `<imagem em base64, ${kb} KB>`;
-    });
-    requests.forEach((r) => {
-      const fake = String(r.key).startsWith('image') ? `SIMULADO-${crypto.randomBytes(8).toString('hex')}` : `SIMULADO-${r.key}-${crypto.randomBytes(4).toString('hex')}`;
-      vars[r.sets] = fake;
-      if (r.record) {
-        ids[r.record.key] = fake;
-        created.push({ type: r.record.type, name: r.record.name, id: fake });
-      }
-    });
-    return { mock: true, platform: 'meta', ids, created, warnings: ctx.warnings, requests: previewOf(requests, vars, META_BASE) };
-  }
-
-  const vars = { ...imageVars };
+// Executa as criações na ordem, trocando {placeholders} pelos IDs que a Meta devolve.
+// Se algo falha, o erro leva o que já foi criado (tudo PAUSADO) em err.partial / err.partialCreated.
+async function runRequests(requests, vars, ctx) {
   const ids = {};
   const created = [];
   try {
@@ -557,7 +559,167 @@ async function publishMeta(draft, account, images, live, videos = {}) {
     err.partialCreated = created;
     throw err;
   }
+  return { ids, created };
+}
+
+async function publishMeta(draft, account, images, live, videos = {}) {
+  const ctx = await resolveMetaContext(draft, account, live, videos);
+  const requests = buildMetaRequests(draft, account, ctx);
+  const { vars: imageVars } = imagePlaceholders(draft, live ? images : null);
+  if (!live) {
+    const ids = {};
+    const created = [];
+    const vars = {};
+    const assetIds = spec.collectAssetIds(draft.spec, draft.name);
+    const plan = spec.expandMetaPlan(draft.spec, draft.name);
+    const single = plan.adSets.length === 1 && plan.adSets[0].ads.length === 1;
+    assetIds.forEach((id, i) => {
+      const token = single ? 'image_base64' : `imgb64_${i}`;
+      const img = images && images[id];
+      const kb = img && img.size ? Math.round(img.size / 1024) : 0;
+      vars[token] = `<imagem em base64, ${kb} KB>`;
+    });
+    requests.forEach((r) => {
+      const fake = String(r.key).startsWith('image') ? `SIMULADO-${crypto.randomBytes(8).toString('hex')}` : `SIMULADO-${r.key}-${crypto.randomBytes(4).toString('hex')}`;
+      vars[r.sets] = fake;
+      if (r.record) {
+        ids[r.record.key] = fake;
+        created.push({ type: r.record.type, name: r.record.name, id: fake });
+      }
+    });
+    return { mock: true, platform: 'meta', ids, created, warnings: ctx.warnings, requests: previewOf(requests, vars, META_BASE) };
+  }
+
+  const vars = { ...imageVars };
+  const { ids, created } = await runRequests(requests, vars, ctx);
   return { mock: false, platform: 'meta', ids, created, warnings: ctx.warnings };
+}
+
+/* ===================== Anúncios novos em campanha já publicada ===================== */
+
+// Criativo + anúncio para um conjunto que já existe na Meta (`adsetId`). Tudo PAUSADO.
+function buildAppendRequests(draft, account, ctx, adsetId, ads) {
+  const s = draft.spec;
+  const m = account.meta || {};
+  const act = metaService.normalizeAdAccountId(m.adAccountId || '');
+  const tags = String(s.urlTags || '').replace(/^\?/, '');
+  const assetIds = [];
+  for (const ad of ads) {
+    const id = ad.creative.assetId;
+    if (id && !assetIds.includes(id)) assetIds.push(id);
+  }
+  const requests = assetIds.map((id, i) => ({
+    key: `image_${i + 1}`,
+    label: `Imagem ${i + 1}`,
+    method: 'POST',
+    path: `${act}/adimages`,
+    params: { bytes: `{imgb64_${i}}` },
+    pick: imageHashOf,
+    sets: `imghash_${i}`,
+  }));
+  ads.forEach((ad, k) => {
+    const isVideo = !!ad.creative.videoId;
+    let storySpec;
+    if (isVideo) {
+      const video = (ctx.videos || {})[ad.creative.videoId];
+      if (!video) throw publishError(`O vídeo do anúncio "${ad.name}" não foi encontrado. Envie o vídeo de novo.`);
+      storySpec = storyForVideo(m, s.objective, ad.creative, video, (w) => ctx.warnings.push(w), ad.name);
+    } else {
+      const imgIdx = assetIds.indexOf(ad.creative.assetId);
+      storySpec = storyFor(m, s.objective, ad.creative, `{imghash_${imgIdx}}`, s.urlTags, (w) => ctx.warnings.push(w), ad.name);
+    }
+    const creativeParams = { name: `${ad.name} | Criativo`.slice(0, 255), object_story_spec: storySpec };
+    if (isVideo && tags) creativeParams.url_tags = tags;
+    if (ad.optOutCreative) creativeParams.degrees_of_freedom_spec = creativeOptOutSpec();
+    requests.push({
+      key: `creative_${k + 1}`,
+      label: `Criativo: ${ad.name}`,
+      method: 'POST',
+      path: `${act}/adcreatives`,
+      params: creativeParams,
+      pick: (r) => r.id,
+      sets: `creative_${k}`,
+      record: { key: `creative_${k + 1}`, type: 'creative', name: ad.name },
+      optOutCreative: !!ad.optOutCreative,
+    });
+    requests.push({
+      key: `ad_${k + 1}`,
+      label: `Anúncio: ${ad.name}`,
+      method: 'POST',
+      path: `${act}/ads`,
+      params: { name: ad.name, adset_id: adsetId, creative: { creative_id: `{creative_${k}}` }, status: 'PAUSED' },
+      pick: (r) => r.id,
+      sets: `ad_${k}`,
+      record: { key: `ad_${k + 1}`, type: 'ad', name: ad.name },
+    });
+  });
+  assertCreatesPaused(requests);
+  return { requests, assetIds };
+}
+
+/**
+ * Cria anúncios novos (pausados) dentro de um conjunto que esta campanha já publicou.
+ * Não mexe na campanha nem no conjunto. Antes de criar, confere na Meta se já existe
+ * anúncio com o mesmo nome no conjunto, para nunca duplicar.
+ * `ads` já vêm saneados (campaignSpec.prepareAppendAds).
+ */
+async function appendAds(draft, account, { adSetName, ads, images = {}, videos = {} }) {
+  const r = readiness('meta');
+  if (!r.ok) throw publishError(`Publicação real desligada. Falta configurar: ${r.missing.join(', ')}.`, { status: 409 });
+  const live = r.mode === 'real';
+  const target = ((draft.publish && draft.publish.created) || []).find((c) => c.type === 'adset' && c.name === adSetName);
+  if (!target) throw publishError(`O conjunto "${adSetName}" não está entre os que esta campanha criou na Meta.`, { status: 400 });
+  const planned = ads.map((ad) => ({
+    name: ad.name,
+    creative: spec.resolveAdCreative(draft.spec, ad),
+    optOutCreative: spec.adOptsOut(draft.spec, ad),
+  }));
+  const tmp = { ...draft, spec: { ...draft.spec, structureOnly: false, adSets: [{ name: adSetName, ads: planned }] } };
+  const ctx = await resolveMetaContext(tmp, account, live, videos, { skipTargeting: true });
+  const { requests, assetIds } = buildAppendRequests(draft, account, ctx, target.id, planned);
+
+  if (!live) {
+    const ids = {};
+    const created = [];
+    const vars = {};
+    assetIds.forEach((id, i) => {
+      const img = images && images[id];
+      vars[`imgb64_${i}`] = `<imagem em base64, ${img && img.size ? Math.round(img.size / 1024) : 0} KB>`;
+    });
+    requests.forEach((q) => {
+      const fake = `SIMULADO-${q.key}-${crypto.randomBytes(4).toString('hex')}`;
+      vars[q.sets] = fake;
+      if (q.record) { ids[q.record.key] = fake; created.push({ type: q.record.type, name: q.record.name, id: fake, adSetName }); }
+    });
+    return { mock: true, adSetId: target.id, ids, created, warnings: ctx.warnings, requests: previewOf(requests, vars, META_BASE) };
+  }
+
+  // Nome repetido no conjunto = não cria (evita duplicar, mesmo que o anúncio tenha sido feito fora do módulo).
+  const existing = new Set();
+  let after = '';
+  for (let page = 0; page < 10; page += 1) {
+    const params = { fields: 'name', limit: 100 };
+    if (after) params.after = after;
+    const got = await metaRequest('GET', `${target.id}/ads`, params);
+    (got.data || []).forEach((a) => existing.add(String(a.name || '').trim().toLowerCase()));
+    after = got.paging && got.paging.next && got.paging.cursors && got.paging.cursors.after;
+    if (!after) break;
+  }
+  const dup = planned.filter((a) => existing.has(a.name.trim().toLowerCase())).map((a) => a.name);
+  if (dup.length) throw publishError(`Já existe anúncio com este nome no conjunto "${adSetName}": ${dup.join(', ')}. Nada foi criado. Use outro nome.`, { status: 409 });
+
+  const vars = {};
+  assetIds.forEach((id, i) => {
+    const img = images[id];
+    if (!img || !img.data) throw publishError('Imagem do anúncio não encontrada. Envie a imagem de novo.', { status: 400 });
+    vars[`imgb64_${i}`] = Buffer.from(img.data).toString('base64');
+  });
+  const out = await runRequests(requests, vars, ctx).catch((err) => {
+    err.adSetName = adSetName;
+    throw err;
+  });
+  out.created.forEach((c) => { c.adSetName = adSetName; });
+  return { mock: false, adSetId: target.id, ids: out.ids, created: out.created, warnings: ctx.warnings };
 }
 
 /* ===================== Google (Pesquisa) ===================== */
@@ -686,7 +848,7 @@ async function publish(draft, account, { image, images, videos } = {}) {
   if (!r.ok) throw publishError(`Publicação real desligada. Falta configurar: ${r.missing.join(', ')}.`, { status: 409 });
   const live = r.mode === 'real';
   if (draft.platform === 'meta') {
-    if (spec.isStructureOnly(draft.spec)) {
+    if (spec.isStructureOnly(draft.spec) || !spec.hasAnyAd(draft.spec)) {
       return publishMeta(draft, account, {}, live, {});
     }
     const ids = spec.collectAssetIds(draft.spec, draft.name);
@@ -720,6 +882,6 @@ async function metaWriteCheck() {
 }
 
 module.exports = {
-  publish, readiness, metaWriteCheck, buildMetaRequests, buildGoogleMutate, minorUnits, tzSuffix, metaRequest, googlePost, GOOGLE_API,
+  publish, appendAds, buildAppendRequests, welcomeMessage, readiness, metaWriteCheck, buildMetaRequests, buildGoogleMutate, minorUnits, tzSuffix, metaRequest, googlePost, GOOGLE_API,
   creativeOptOutSpec, ADVANTAGE_CREATIVE_FEATURES,
 };

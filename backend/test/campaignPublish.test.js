@@ -151,7 +151,7 @@ test('um rascunho com 2 conjuntos e 4 anúncios publica os nomes e fica pausado'
     assert.strictEqual(t.age_max, 50);
     assert.strictEqual(t.targeting_automation.advantage_audience, 0);
     assert.deepStrictEqual(t.publisher_platforms, ['instagram']);
-    assert.deepStrictEqual(t.instagram_positions, ['stream', 'story', 'reels', 'explore']);
+    assert.deepStrictEqual(t.instagram_positions, ['stream', 'story', 'reels']);
     assert.strictEqual(t.facebook_positions, undefined);
     assert.strictEqual(t.geo_locations.cities.length, 15);
     assert.ok(t.geo_locations.cities.every((c) => typeof c.key === 'string' && c.key.includes('chave da cidade')));
@@ -298,6 +298,7 @@ test('a tela de Campanhas lê vários conjuntos e anúncios de volta para o spec
   const script = [
     'const cpSplit = (v) => String(v || "").split("\\n").map(x => x.trim()).filter(Boolean);',
     'const cpVal = (id) => { const el = document.getElementById(id); return el ? el.value : undefined; };',
+    extractFunction(html, 'cpCollectAd'),
     extractFunction(html, 'cpCollectSets'),
   ].join('\n');
   const input = (value) => ({ value });
@@ -385,10 +386,11 @@ test('o formulário desenha dois conjuntos e quatro anúncios, e o rascunho anti
     CP: { edit: { name: '[Rota] [Leads] [Landing Page]', currency: 'BRL' } },
     CP_EU: ['PT'],
     CP_UFS: ['SP', 'RJ'],
+    CP_APPEND: 9999,
     CP_LOC: { 'home,recent': 'Mora ou esteve na cidade (padrão da Meta)', home: 'Só quem mora na cidade' },
     CP_OBJ: { cadastros: 'Cadastros no site (pixel)', mensagens: 'Mensagens no WhatsApp' },
     CP_CTA: { LEARN_MORE: 'Saiba mais' },
-    CP_POS: { instagram_feed: 'Instagram: Feed', instagram_stories: 'Instagram: Stories', instagram_reels: 'Instagram: Reels', instagram_explore: 'Instagram: Explorar' },
+    CP_POS: { instagram_feed: 'Instagram: Feed', instagram_stories: 'Instagram: Stories', instagram_reels: 'Instagram: Reels' },
   };
   vm.createContext(ctx);
   vm.runInContext(script, ctx);
