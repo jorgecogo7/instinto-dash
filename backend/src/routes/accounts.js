@@ -13,6 +13,7 @@ const cache = require('../lib/cache');
 const kpiPreference = require('../lib/kpiPreference');
 const activeCreatives = require('../lib/activeCreatives');
 const activeKeywords = require('../lib/activeKeywords');
+const clientStatus = require('../lib/clientStatus');
 
 const router = express.Router();
 
@@ -55,6 +56,10 @@ function presentAccount(a) {
   copy.activeKeywordsOnly = activeKeywords.effective(a);
   // Sem campo salvo, o cliente é da Instinto Digital.
   copy.agency = a.agency === 'trafegar-media' ? 'trafegar-media' : 'instinto';
+  // A ficha pode ter sido gravada como "Desativado" ou "inativa". O painel
+  // compara com "inativo" (seletor, aba Desativados, login do cliente).
+  const canonStatus = clientStatus.canonicalStatus(copy.status);
+  if (canonStatus) copy.status = canonStatus;
   return copy;
 }
 
@@ -177,6 +182,11 @@ router.patch('/:id', async (req, res) => {
     const v = sanitizeAgency(changes.agency);
     if (!v) return res.status(400).json({ error: 'Agência inválida. Use "instinto" ou "trafegar-media".' });
     changes.agency = v;
+  }
+  if (changes.status !== undefined) {
+    const v = clientStatus.canonicalStatus(changes.status);
+    if (!v) return res.status(400).json({ error: 'Status inválido. Use onboarding, ativo, pausado ou inativo.' });
+    changes.status = v;
   }
   if (Object.keys(changes).length === 0) {
     return res.status(400).json({ error: 'Nenhum campo válido para atualizar.' });
