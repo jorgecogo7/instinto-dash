@@ -4281,6 +4281,7 @@
             <option value="onboarding">Onboarding</option>
             <option value="ativo">Ativo</option>
             <option value="pausado">Pausado</option>
+            <option value="inativo">Inativo</option>
           </select>
 
           <label class="modal-label">Site</label>
@@ -4526,8 +4527,9 @@
     return row;
   }
   function renderSidebarAndConnections(clients){
-    const instinto = clients.filter(c => clientAgency(c) === 'instinto');
-    const trafegar = clients.filter(c => clientAgency(c) === 'trafegar-media');
+    const visible = (clients || []).filter(c => !isInactiveClient(c));
+    const instinto = visible.filter(c => clientAgency(c) === 'instinto');
+    const trafegar = visible.filter(c => clientAgency(c) === 'trafegar-media');
     const listEl = document.getElementById('clientList');
     const listTr = document.getElementById('clientListTrafegar');
     listEl.innerHTML = '';
@@ -4542,14 +4544,14 @@
       const tableEl = document.getElementById(id);
       if(!tableEl) return;
       tableEl.innerHTML = '';
-      clients.forEach(c=>{
+      visible.forEach(c=>{
         const tr = document.createElement('tr');
         tr.innerHTML = `<td>${escapeHtml(c.name)}</td><td>${badge(c.meta)}</td><td>${badge(c.google)}</td><td>${badge(c.ig)}</td>`;
         tableEl.appendChild(tr);
       });
     });
     const connCountEl = document.getElementById('connectionsCount');
-    if (connCountEl) connCountEl.textContent = `${clients.length} conta${clients.length === 1 ? '' : 's'} cadastrada${clients.length === 1 ? '' : 's'}`;
+    if (connCountEl) connCountEl.textContent = `${visible.length} conta${visible.length === 1 ? '' : 's'} cadastrada${visible.length === 1 ? '' : 's'}`;
   }
 
 
@@ -6761,12 +6763,11 @@
   });
 
   function renderWsMenu(q){
-    const norm = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    const norm = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const list = ovActiveAccounts().filter(a => !q || norm(a.name).includes(norm(q)));
-    document.getElementById('wsList').innerHTML =
-      (!q ? `<div class="ws-item${WS === 'agency' ? ' active' : ''}" onclick="setWorkspace('agency')"><span class="ws-ico sm">🏢</span><span>Instinto Digital (Agência)</span></div><div class="ws-sep">Clientes</div>` : '') +
-      (list.map(a => { const r = alertsFor(a.id); const op = r ? openAlerts(r) : []; const dot = op.length ? `<span class="ws-dot${op.some(x => x.severity === 'critical') ? '' : ' warn'}" title="${op.length} alerta(s)"></span>` : ''; return `<div class="ws-item${WS === a.id ? ' active' : ''}" onclick="setWorkspace('${a.id}')"><span class="ws-ico sm">${escapeHtml(initials(a.name))}</span><span>${escapeHtml(a.name)}</span>${dot}</div>`; }).join('')
-        || '<div class="ws-empty">Nenhum cliente encontrado.</div>');
+    const agencyRow = `<div class="ws-item${WS === 'agency' ? ' active' : ''}" onclick="setWorkspace('agency')"><span class="ws-ico sm">🏢</span><span>Instinto Digital (Agência)</span></div><div class="ws-sep">Clientes</div>`;
+    const rows = list.map(a => { const r = alertsFor(a.id); const op = r ? openAlerts(r) : []; const dot = op.length ? `<span class="ws-dot${op.some(x => x.severity === 'critical') ? '' : ' warn'}" title="${op.length} alerta(s)"></span>` : ''; return `<div class="ws-item${WS === a.id ? ' active' : ''}" onclick="setWorkspace('${a.id}')"><span class="ws-ico sm">${escapeHtml(initials(a.name))}</span><span>${escapeHtml(a.name)}</span>${dot}</div>`; }).join('');
+    document.getElementById('wsList').innerHTML = agencyRow + (rows || '<div class="ws-empty">Nenhum cliente encontrado.</div>');
   }
 
   // Só a parte visual do menu (usado também quando um cliente é aberto por outro caminho).
@@ -6778,11 +6779,12 @@
     document.body.classList.toggle('ws-client', isClient);
     document.getElementById('navAgency').style.display = isClient ? 'none' : '';
     document.getElementById('navClient').style.display = isClient ? '' : 'none';
-    document.getElementById('wsName').textContent = isClient ? (acc ? acc.name : 'Cliente') : 'Instinto Digital (Agência)';
-    document.getElementById('wsIco').textContent = isClient ? initials(acc ? acc.name : '?') : '🏢';
+    const clientName = acc && acc.name ? acc.name : 'Cliente';
+    document.getElementById('wsName').textContent = isClient ? clientName : 'Instinto Digital (Agência)';
+    document.getElementById('wsIco').textContent = isClient ? initials(clientName) : '🏢';
     document.getElementById('wsIco').classList.toggle('client', isClient);
     document.getElementById('wsMenu').classList.remove('open');
-    sbSetWsLabel(isClient ? (acc ? acc.name : 'Cliente') : 'Instinto Digital');
+    sbSetWsLabel(isClient ? clientName : 'Instinto Digital');
   }
 
   function setWorkspace(id){
@@ -6827,7 +6829,7 @@
   function wsRestore(){
     let saved = 'agency';
     try { saved = localStorage.getItem(WS_KEY) || 'agency'; } catch (e) {}
-    if (saved !== 'agency' && rawAccountsById[saved] && rawAccountsById[saved].status !== 'inativo') setWorkspace(saved);
+    if (saved !== 'agency' && rawAccountsById[saved] && !isInactiveClient(rawAccountsById[saved])) setWorkspace(saved);
     else wsApplyUi('agency');
   }
 
@@ -6964,7 +6966,7 @@
   function navApplyAdmin(st, boot) {
     if (st.c) {
       const a = rawAccountsById[st.c];
-      if (!a || a.status === 'inativo') return false;
+      if (!a || isInactiveClient(a)) return false;
       const t = NAV_CLIENT_TABS.includes(st.t) ? st.t : 'overview';
       const per = navPeriodNorm(st, '');
       if (per) navStorePeriod(per);
@@ -7082,8 +7084,14 @@
   let ovLast = null;
   let ovSeq = 0;
 
+  // Cadastro desativado: o seletor, a busca e os dropdowns equivalentes não listam.
+  // A tela Clientes (aba Desativados) continua mostrando, para reativar.
+  function isInactiveClient(a){
+    const s = String((a && a.status) || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    return s === 'inativo' || s === 'inativa' || s === 'desativado' || s === 'desativada';
+  }
   function ovActiveAccounts(){
-    return Object.values(rawAccountsById).filter(a => a.status !== 'inativo' && clientAgency(a) === 'instinto')
+    return Object.values(rawAccountsById).filter(a => !isInactiveClient(a) && clientAgency(a) === 'instinto')
       .sort((a, b) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
   }
   // Seleção guardada só neste navegador (null = todos os clientes).
@@ -8209,7 +8217,7 @@
 
   /* ---------- Seletores de cliente real (Meta Ads / Google Ads) ---------- */
   function populateClientSelectors(){
-    const accounts = Object.values(rawAccountsById).filter(a => a.status !== 'inativo');
+    const accounts = Object.values(rawAccountsById).filter(a => !isInactiveClient(a));
     const instinto = accounts.filter(a => clientAgency(a) === 'instinto');
     const trafegar = accounts.filter(a => clientAgency(a) === 'trafegar-media');
     const opt = a => `<option value="${escapeAttr(a.id)}">${escapeHtml(a.name)}</option>`;
@@ -8569,7 +8577,7 @@
         <div class="client-card-foot">
           ${statusChip(c.status)}
           <div class="owner-dot" title="Responsável">${escapeHtml(c.owner)}</div>
-          ${c.status === 'inativo' ? `<button type="button" class="btn-reactivate" onclick="event.stopPropagation(); reactivateClient('${c.id}')">Reativar</button>` : ''}
+          ${isInactiveClient(c) ? `<button type="button" class="btn-reactivate" onclick="event.stopPropagation(); reactivateClient('${c.id}')">Reativar</button>` : ''}
         </div>
       </div>`;
   }
@@ -8586,7 +8594,7 @@
   const CLIENTS_STATUS_FILTERS = {
     ativos: { label: 'ativos', match: s => s === 'ativo' || s === 'onboarding' },
     pausados: { label: 'pausados', match: s => s === 'pausado' },
-    desativados: { label: 'desativados', match: s => s === 'inativo' },
+    desativados: { label: 'desativados', match: s => isInactiveClient({ status: s }) },
     todos: { label: 'cadastrados', match: () => true },
   };
   let CLIENTS_STATUS_FILTER = 'ativos';
@@ -8607,10 +8615,10 @@
     const filtered = statusPool.filter(c =>
       c.name.toLowerCase().includes(query) || c.niche.toLowerCase().includes(query)
     );
-    const kpiBase = agencyClients.filter(c => c.status !== 'inativo');
+    const kpiBase = agencyClients.filter(c => !isInactiveClient(c));
     const countAtivos = agencyClients.filter(c => c.status === 'ativo' || c.status === 'onboarding').length;
     const countPausados = agencyClients.filter(c => c.status === 'pausado').length;
-    const countDesativados = agencyClients.filter(c => c.status === 'inativo').length;
+    const countDesativados = agencyClients.filter(c => isInactiveClient(c)).length;
     const setCount = (id, n) => { const el = document.getElementById(id); if (el) el.textContent = n; };
     setCount('countFilterAtivos', countAtivos);
     setCount('countFilterPausados', countPausados);
@@ -8640,7 +8648,7 @@
         <td>${driveCell}</td>
         <td>${statusChip(c.status)}</td>
         <td><div class="owner-cell"><div class="owner-dot">${escapeHtml(c.owner)}</div></div></td>
-        <td>${c.status === 'inativo'
+        <td>${isInactiveClient(c)
           ? `<button class="btn-reactivate" onclick="reactivateClient('${c.id}')">Reativar</button>`
           : `<button class="btn-deactivate" onclick="deactivateClient('${c.id}')">Desativar</button>`}</td>`;
       tbody.appendChild(tr);
@@ -8769,7 +8777,7 @@
     };
   }
   function toConnShape(a){
-    return { id: a.id, name: a.name, meta: apiStatusToUi(a.meta?.status), google: apiStatusToUi(a.google?.status), ig: apiStatusToUi(a.instagramApi?.status), agency: clientAgency(a) };
+    return { id: a.id, name: a.name, status: a.status, meta: apiStatusToUi(a.meta?.status), google: apiStatusToUi(a.google?.status), ig: apiStatusToUi(a.instagramApi?.status), agency: clientAgency(a) };
   }
 
   async function loadClientsFromBackend(){
@@ -8781,7 +8789,8 @@
       const data = await res.json();
       rawAccountsById = Object.fromEntries(data.map(a => [a.id, a]));
       clientsMgmt = data.map(toMgmtShape);
-      renderSidebarAndConnections(data.filter(a => a.status !== 'inativo').map(toConnShape));
+      renderSidebarAndConnections(data.map(toConnShape));
+      if (document.getElementById('wsMenu')?.classList.contains('open')) renderWsMenu(document.getElementById('wsSearch')?.value || '');
       document.querySelectorAll('#clientsAgencyTabs .g-tab').forEach(tab => tab.classList.toggle('active', tab.dataset.agency === CLIENTS_AGENCY));
       populateClientSelectors();
       if (banner) banner.style.display = 'none';
@@ -8794,7 +8803,7 @@
       if (WS === 'agency') {
         let saved = 'agency';
         try { saved = localStorage.getItem(WS_KEY) || 'agency'; } catch (e) {}
-        if (saved !== 'agency' && rawAccountsById[saved] && rawAccountsById[saved].status !== 'inativo') setWorkspace(saved);
+        if (saved !== 'agency' && rawAccountsById[saved] && !isInactiveClient(rawAccountsById[saved])) setWorkspace(saved);
         else loadOverview();
       }
     } catch (err) {
@@ -9276,7 +9285,7 @@
     document.getElementById('ecDaily').value = account.dailyBudget || '';
     document.getElementById('ecPayment').value = account.payment === 'pix' ? 'pix' : 'cartao';
     document.getElementById('ecPixBalance').value = account.pixBalance ?? '';
-    document.getElementById('ecStatus').value = account.status || 'onboarding';
+    document.getElementById('ecStatus').value = isInactiveClient(account) ? 'inativo' : (account.status || 'onboarding');
     document.getElementById('ecSite').value = account.site || '';
     document.getElementById('ecInstagram').value = account.instagram || '';
     document.getElementById('ecDrive').value = account.drive || '';
