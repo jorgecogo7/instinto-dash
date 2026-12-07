@@ -139,7 +139,7 @@ app.post('/api/sync', requireAdminAuth, async (req, res) => {
   }
 });
 
-const RELEASE = '2026-12-07-inativo-fora-da-operacao';
+const RELEASE = '2026-12-07-anuncios-em-conjunto-existente';
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',

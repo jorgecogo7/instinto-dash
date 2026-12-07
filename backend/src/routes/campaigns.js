@@ -366,6 +366,41 @@ router.post('/drafts/:id/append-ads', async (req, res) => {
   res.status(status).json({ ...body, draft });
 });
 
+// POST /adsets/:adSetId/append-ads {referenceAdId?, ads:[{name, creative}], urlTags?, dryRun?} : só admin.
+// Anúncios novos num conjunto que já existe na Meta, mesmo feito fora do módulo (Gerenciador).
+// Confere que o conjunto é da conta do cliente, herda Página/Instagram/botão do WhatsApp do anúncio
+// de referência e cria só criativo + anúncio PAUSADOS. Não cria nem altera campanha ou conjunto.
+router.post('/adsets/:adSetId/append-ads', async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Só o administrador adiciona anúncios a um conjunto da Meta.' });
+  const account = await loadClient(req, res);
+  if (!account) return;
+  const adSetId = String(req.params.adSetId || '');
+  const referenceAdId = req.body.referenceAdId == null || req.body.referenceAdId === '' ? '' : String(req.body.referenceAdId);
+  if (!/^\d{5,30}$/.test(adSetId)) return res.status(400).json({ error: 'ID do conjunto inválido.' });
+  if (referenceAdId && !/^\d{5,30}$/.test(referenceAdId)) return res.status(400).json({ error: 'ID do anúncio de referência inválido.' });
+  const m = account.meta || {};
+  if (!m.adAccountId) return res.status(422).json({ error: 'Este cliente não tem conta de anúncios da Meta cadastrada (aba Integrações).' });
+  // A Página pode vir do anúncio de referência; sem referência, o cadastro precisa ter.
+  const prepared = spec.prepareAppendAds({ objective: 'mensagens' }, req.body.ads, { account: referenceAdId ? null : account });
+  const assets = await loadAppendAssets(account, { spec: {} }, prepared.ads);
+  const problems = [...prepared.problems, ...assets.problems];
+  if (problems.length) return res.status(422).json({ error: 'Os anúncios novos têm pendências.', problems });
+  try {
+    const result = await publisher.appendAdsToExistingAdSet(account, {
+      adSetId, referenceAdId, ads: prepared.ads, images: assets.images, videos: assets.videos,
+      urlTags: clean(req.body.urlTags, 500), dryRun: req.body.dryRun === true,
+    });
+    if (!result.dryRun && !result.mock) {
+      console.info(`[campanhas] ${who(req).by} adicionou anúncios PAUSADOS no conjunto ${adSetId} (${account.id}): ${publishSummary(result)}`);
+    }
+    return res.json({ appended: result.created, adSet: result.adSet, reference: result.reference, warnings: result.warnings || [], mock: result.mock, dryRun: result.dryRun, requests: result.requests });
+  } catch (err) {
+    console.error('Adicionar anúncios em conjunto existente falhou:', err.message);
+    const status = err.status && err.status >= 400 && err.status < 500 ? err.status : 502;
+    return res.status(status).json({ error: err.message, partial: err.partialCreated || [] });
+  }
+});
+
 // POST /assets {dataUrl, name} : imagem do criativo (JPG ou PNG, até 5 MB).
 router.post('/assets', async (req, res) => {
   const account = await loadClient(req, res);

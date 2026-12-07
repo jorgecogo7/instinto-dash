@@ -30,6 +30,7 @@ route below uses `requireAdminAuth`, so a client token gets 403 and no token get
 | POST | `/drafts/:id/reject` | `{ note }`. Admin only. Goes back to draft. |
 | POST | `/drafts/:id/publish` | Admin only. 200 `published`, 502 `failed`, 409 if real publishing is disabled or misconfigured. |
 | POST | `/drafts/:id/append-ads` | Admin only. `{ adSetName, ads: [{ name, creative }] }`. Só em campanha `published`, só em conjunto que ela criou. Cria criativo + anúncio PAUSADOS. 422 com `problems[]` (inclui nome repetido), 409 se não estiver publicada, 502 se a Meta falhar (o que já foi criado vem em `partial`). |
+| POST | `/adsets/:adSetId/append-ads` | Admin only. `{ referenceAdId?, ads: [{ name, creative }], urlTags?, dryRun? }`. Anúncios novos num conjunto da Meta que já existe, mesmo criado fora do módulo. Confere que o conjunto é da conta do cliente e que a referência é desse conjunto; herda Página, Instagram, botão e saudação do WhatsApp da referência. Cria só criativo + anúncio PAUSADOS, com melhorias de criativo desligadas. Nunca cria nem altera campanha ou conjunto. `dryRun: true` devolve a prévia sem criar. |
 | POST | `/assets` | `{ name, dataUrl }` JPG/PNG up to 5 MB. Returns `{ id, size, mime }`. |
 | GET | `/assets/:assetId` | The image bytes (admin only). |
 
