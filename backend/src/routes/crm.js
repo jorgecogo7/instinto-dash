@@ -4,6 +4,7 @@ const wa = require('../services/whatsappService');
 const accountsStore = require('../data/accountsStore');
 const attribution = require('../lib/attribution');
 const { visibilityOf } = require('../lib/clientAccess');
+const clientStatus = require('../lib/clientStatus');
 
 /**
  * Rotas do CRM de um cliente. O mesmo conjunto de rotas serve dois lugares,
@@ -166,7 +167,7 @@ const clientRouter = buildRouter(async (req) => {
 const overviewRouter = express.Router();
 overviewRouter.get('/', async (req, res) => {
   try {
-    const accounts = (await accountsStore.getAll()).filter((a) => a.status !== 'inativo');
+    const accounts = (await accountsStore.getAll()).filter((a) => !clientStatus.isInactiveClient(a));
     const names = new Map(accounts.map((a) => [a.id, a.name]));
     const rows = await crm.overview(accounts.map((a) => a.id));
     res.json({ clients: rows.map((r) => ({ ...r, name: names.get(r.clientId) || r.clientId })) });

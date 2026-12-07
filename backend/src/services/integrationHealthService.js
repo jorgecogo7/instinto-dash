@@ -13,6 +13,7 @@
 const accountsStore = require('../data/accountsStore');
 const metaService = require('./metaService');
 const cache = require('../lib/cache');
+const clientStatus = require('../lib/clientStatus');
 
 const SYSTEM_USER = 'Dash Instinto Backend';
 const CACHE_TTL = 600;
@@ -173,7 +174,7 @@ async function getHealth({ accountId = null, refresh = false } = {}) {
   const key = `integration-health:${accountId || 'all'}`;
   if (!refresh) { const hit = cache.get(key); if (hit) return hit; }
   const all = await accountsStore.getAll();
-  const list = accountId ? all.filter((a) => a.id === accountId) : all.filter((a) => a.status !== 'inativo');
+  const list = accountId ? all.filter((a) => a.id === accountId) : all.filter((a) => !clientStatus.isInactiveClient(a));
   const clients = [];
   // 4 por vez, pra não estourar o limite de chamadas da Meta
   for (let i = 0; i < list.length; i += 4) {

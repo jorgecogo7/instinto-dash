@@ -12,6 +12,7 @@ const accountsStore = require('../data/accountsStore');
 const metaService = require('../services/metaService');
 const googleService = require('../services/googleService');
 const kpiPreference = require('./kpiPreference');
+const clientStatus = require('./clientStatus');
 
 const DELAY_MS = 400;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -20,6 +21,7 @@ async function syncAllAccounts() {
   const results = [];
 
   for (const account of await accountsStore.getAll()) {
+    if (clientStatus.isInactiveClient(account)) continue;
     const entry = { accountId: account.id, meta: null, google: null, errors: [] };
 
     // Contas com "Ativar sync" (a cada 3h) são tratadas por lib/metaSync.js.

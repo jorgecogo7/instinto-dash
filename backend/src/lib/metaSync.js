@@ -13,6 +13,7 @@
 const accountsStore = require('../data/accountsStore');
 const metaService = require('../services/metaService');
 const kpiPreference = require('./kpiPreference');
+const clientStatus = require('./clientStatus');
 
 const INTERVAL_MS = 3 * 60 * 60 * 1000; // 3 horas
 const STALE_RUNNING_MS = 3 * 60 * 1000; // "sincronizando" há mais que isso = travou/reiniciou
@@ -178,6 +179,7 @@ async function syncAccount(accountId, { trigger = 'manual' } = {}) {
 async function runDue() {
   const done = [];
   for (const account of await accountsStore.getAll()) {
+    if (clientStatus.isInactiveClient(account)) continue;
     const meta = account.meta || {};
     const sync = meta.sync || {};
     if (!sync.enabled || meta.status !== 'connected' || !meta.adAccountId) continue;

@@ -164,6 +164,90 @@ test('cliente atual inativo continua abrindo no botão, sem entrar na lista', ()
   assert.equal(ui.document.getElementById('wsName').textContent, 'Cliente');
 });
 
+test('a lista da sidebar esconde inativo e o número do grupo acompanha', () => {
+  const src = [
+    'function escapeHtml(s){ return String(s == null ? "" : s); }',
+    'const initials = n => String(n || "?").split(" ").slice(0,2).map(w => (w[0] || "")).join("").toUpperCase();',
+    'const dotColor = s => s==="on" ? "green" : "gray";',
+    'const statusLabel = s => s==="on" ? "Conectado" : "Não conectado";',
+    'var rawAccountsById = {};',
+    extractFunction(html, 'isInactiveClient'),
+    extractFunction(html, 'clientAgency'),
+    extractFunction(html, 'sidebarClientRow'),
+    extractFunction(html, 'sbItemAvailable'),
+    extractFunction(html, 'sbSyncGroupCounts'),
+    extractFunction(html, 'renderSidebarAndConnections'),
+    extractFunction(html, 'alertRecVisible'),
+    extractFunction(html, 'visibleAlertClients'),
+  ].join('\n');
+  function makeList(){
+    const n = { children: [] };
+    Object.defineProperty(n, 'innerHTML', { set(v){ if (v === '') n.children.length = 0; }, get(){ return ''; } });
+    n.appendChild = (c) => { n.children.push(c); return c; };
+    return n;
+  }
+  function makeGroup(list){
+    const count = { textContent: '' };
+    return {
+      style: { display: '' },
+      classList: { contains(){ return false; } },
+      querySelector(sel){ return sel === '.nav-group-count' ? count : null; },
+      querySelectorAll(sel){ return sel === '.nav-item, .client-item' ? list.children.slice() : []; },
+      count,
+    };
+  }
+  const instinto = makeList();
+  const trafegar = makeList();
+  const groups = [makeGroup(instinto), makeGroup(trafegar)];
+  const els = { clientList: instinto, clientListTrafegar: trafegar };
+  const document = {
+    body: { classList: { contains(){ return false; } } },
+    getElementById(id){ return els[id] || null; },
+    querySelectorAll(sel){ return sel === '.nav-group' ? groups : []; },
+    createElement(){
+      const row = { style: { display: '' }, dataset: {}, className: '', innerHTML: '' };
+      row.classList = { contains(c){ return String(row.className).split(/\s+/).includes(c); } };
+      return row;
+    },
+  };
+  const ctx = { document, rawAccountsById: {}, ALERTS: null, console };
+  vm.createContext(ctx);
+  vm.runInContext(src, ctx);
+  ctx.renderSidebarAndConnections([
+    { id: 'abmix', name: 'Abmix', status: 'ativo', agency: 'instinto', meta: 'on', google: 'on', ig: 'on' },
+    { id: 'arvis', name: 'Arvis', status: 'pausado', agency: 'instinto', meta: 'on', google: 'off', ig: 'on' },
+    { id: 'novo', name: 'LF Apple', status: 'onboarding', agency: 'instinto', meta: 'off', google: 'off', ig: 'off' },
+    { id: 'sintese', name: 'Síntese Moema', status: 'inativo', agency: 'instinto', meta: 'on', google: 'on', ig: 'on' },
+    { id: 'antigo', name: 'Cliente Antigo', status: 'Desativado', agency: 'instinto', meta: 'on', google: 'off', ig: 'off' },
+    { id: 'traf', name: 'Cliente Trafegar', status: 'ativo', agency: 'trafegar-media', meta: 'on', google: 'on', ig: 'off' },
+    { id: 'traf-off', name: 'Trafegar Saiu', status: 'inativo', agency: 'trafegar-media', meta: 'on', google: 'on', ig: 'on' },
+  ]);
+  const names = instinto.children.map((row) => row.innerHTML);
+  const joined = names.join('\n');
+  assert.match(joined, /Abmix/);
+  assert.match(joined, /Arvis/);
+  assert.match(joined, /LF Apple/);
+  assert.doesNotMatch(joined, /Síntese Moema/);
+  assert.doesNotMatch(joined, /Cliente Antigo/);
+  assert.equal(groups[0].count.textContent, '3');
+  assert.match(trafegar.children.map((row) => row.innerHTML).join('\n'), /Cliente Trafegar/);
+  assert.doesNotMatch(trafegar.children.map((row) => row.innerHTML).join('\n'), /Trafegar Saiu/);
+  assert.equal(groups[1].count.textContent, '1');
+
+  ctx.rawAccountsById = {
+    abmix: { id: 'abmix', status: 'inativo' },
+    arvis: { id: 'arvis', status: 'ativo' },
+    antigo: { id: 'antigo', status: 'desativada' },
+  };
+  ctx.ALERTS = { clients: [
+    { clientId: 'abmix', name: 'Abmix', alerts: [{ id: 'meta:balance', severity: 'critical' }] },
+    { clientId: 'arvis', name: 'Arvis', alerts: [{ id: 'meta:status', severity: 'warning' }] },
+    { clientId: 'antigo', name: 'Cliente Antigo', alerts: [{ id: 'google:billing', severity: 'critical' }] },
+    { clientId: 'sumiu', name: 'Sem ficha', alerts: [{ id: 'meta:ctr', severity: 'warning' }] },
+  ] };
+  assert.deepEqual(ctx.visibleAlertClients().map((c) => c.clientId), ['arvis', 'sumiu']);
+});
+
 test('a tela Clientes continua com a aba Desativados e o botão Reativar', () => {
   assert.match(html, /data-status-filter="desativados"/);
   assert.match(html, /match: s => isInactiveClient\(\{ status: s \}\)/);

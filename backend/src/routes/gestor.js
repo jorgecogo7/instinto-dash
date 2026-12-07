@@ -8,6 +8,7 @@ const { buildAnalysis, STATUSES } = require('../lib/gestorAnalysis');
 const { requireGestorKey } = require('../middleware/gestorAuth');
 const diagnostics = require('../services/gestorDiagnostics');
 const kpiPreference = require('../lib/kpiPreference');
+const clientStatus = require('../lib/clientStatus');
 
 /**
  * "Análise do gestor": comentário interno da agência sobre cada cliente.
@@ -22,6 +23,13 @@ const SLUG = /^[a-z0-9][a-z0-9-]{0,190}$/;
 async function findClient(id) {
   if (!SLUG.test(String(id || ''))) return null;
   return accountsStore.getById(id);
+}
+
+// Lista e leituras dos gestores: quem saiu da carteira não entra na operação.
+async function findOperationalClient(id) {
+  const account = await findClient(id);
+  if (!account || clientStatus.isInactiveClient(account)) return null;
+  return account;
 }
 
 // Período pedido. Sem from/to = últimos 30 dias completos até ontem (America/Sao_Paulo). Máx. 400 dias.
@@ -116,7 +124,7 @@ machineRouter.get('/me', (req, res) => {
 });
 
 machineRouter.get('/clients', async (req, res) => {
-  const all = await accountsStore.getAll();
+  const all = (await accountsStore.getAll()).filter((a) => !clientStatus.isInactiveClient(a));
   res.json({
     clients: all.map((a) => ({
       id: a.id, name: a.name, niche: a.niche || null, status: a.status || null, platforms: platformFlags(a),
@@ -147,7 +155,7 @@ const testMode = () => ({ meta: !metaService.hasRealCredentials(), google: !goog
 
 // Tudo de uma vez: Meta + Google do período.
 machineRouter.get('/clients/:clientId/performance', async (req, res) => {
-  const account = await findClient(req.params.clientId);
+  const account = await findOperationalClient(req.params.clientId);
   if (!account) return res.status(404).json({ error: 'Cliente não encontrado. Veja a lista em GET /api/gestor/clients.' });
   const { range, error } = readRange(req.query);
   if (error) return res.status(400).json({ error });
@@ -156,7 +164,7 @@ machineRouter.get('/clients/:clientId/performance', async (req, res) => {
 });
 
 machineRouter.get('/clients/:clientId/meta', async (req, res) => {
-  const account = await findClient(req.params.clientId);
+  const account = await findOperationalClient(req.params.clientId);
   if (!account) return res.status(404).json({ error: 'Cliente não encontrado.' });
   const { range, error } = readRange(req.query);
   if (error) return res.status(400).json({ error });
@@ -167,7 +175,7 @@ machineRouter.get('/clients/:clientId/meta', async (req, res) => {
 });
 
 machineRouter.get('/clients/:clientId/google', async (req, res) => {
-  const account = await findClient(req.params.clientId);
+  const account = await findOperationalClient(req.params.clientId);
   if (!account) return res.status(404).json({ error: 'Cliente não encontrado.' });
   const { range, error } = readRange(req.query);
   if (error) return res.status(400).json({ error });
@@ -178,13 +186,13 @@ machineRouter.get('/clients/:clientId/google', async (req, res) => {
 });
 
 machineRouter.get('/clients/:clientId/analyses', async (req, res) => {
-  const account = await findClient(req.params.clientId);
+  const account = await findOperationalClient(req.params.clientId);
   if (!account) return res.status(404).json({ error: 'Cliente não encontrado.' });
   res.json({ analyses: await gestorStore.listAnalyses(account.id, req.query.limit || 10) });
 });
 
 machineRouter.post('/clients/:clientId/analyses', async (req, res) => {
-  const account = await findClient(req.params.clientId);
+  const account = await findOperationalClient(req.params.clientId);
   if (!account) return res.status(404).json({ error: 'Cliente não encontrado.' });
   const { analysis, error } = buildAnalysis(req.body, { clientId: account.id, author: req.gestorKey.label, source: 'gestor-api' });
   if (error) return res.status(400).json({ error });
@@ -195,7 +203,7 @@ machineRouter.post('/clients/:clientId/analyses', async (req, res) => {
 // Diagnóstico (somente leitura): como cada campanha está montada + o que
 // cada anúncio entregou. Serve pra explicar lead desqualificado ou pouco lead.
 async function diagContext(req, res) {
-  const account = await findClient(req.params.clientId);
+  const account = await findOperationalClient(req.params.clientId);
   if (!account) { res.status(404).json({ error: 'Cliente não encontrado. Veja a lista em GET /api/gestor/clients.' }); return null; }
   const { range, error } = readRange(req.query);
   if (error) { res.status(400).json({ error }); return null; }
