@@ -2,6 +2,7 @@ const express = require('express');
 const config = require('../config');
 const { verifyPassword, createSessionToken } = require('../lib/auth');
 const accountsStore = require('../data/accountsStore');
+const clientStatus = require('../lib/clientStatus');
 
 const router = express.Router();
 
@@ -24,7 +25,7 @@ router.post('/login', async (req, res) => {
 
   try {
     const wanted = username.toLowerCase();
-    const account = (await accountsStore.getAll()).find((a) => a.clientAuth && a.clientAuth.username === wanted && a.status !== 'inativo');
+    const account = (await accountsStore.getAll()).find((a) => a.clientAuth && a.clientAuth.username === wanted && !clientStatus.isInactiveClient(a));
     if (!account || !verifyPassword(password, account.clientAuth.passwordHash)) {
       return res.status(401).json({ error: 'Usuário ou senha incorretos.' });
     }

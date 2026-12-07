@@ -2,6 +2,7 @@ const express = require('express');
 const accountsStore = require('../data/accountsStore');
 const reportsStore = require('../data/reportsStore');
 const reportService = require('../services/reportService');
+const clientStatus = require('../lib/clientStatus');
 
 const router = express.Router();
 
@@ -11,7 +12,7 @@ router.get('/', async (req, res) => {
   const nextRuns = {};
   accounts.forEach((a) => {
     const s = reportService.normalizeSchedule(a.reportSchedule);
-    if (s.enabled && a.status !== 'inativo') nextRuns[a.id] = reportService.nextRunDate(s);
+    if (s.enabled && !clientStatus.isInactiveClient(a)) nextRuns[a.id] = reportService.nextRunDate(s);
   });
   res.json({ reports, nextRuns, smtpConfigured: reportService.smtpConfigured() });
 });
@@ -25,7 +26,7 @@ router.post('/generate', async (req, res) => {
     const days = period === 'auto' ? (schedule.frequency === 'biweekly' ? 14 : 7) : Number(period);
     return reportService.lastDaysRange([7, 14, 30].includes(days) ? days : 7);
   };
-  const accounts = (await accountsStore.getAll()).filter((a) => a.status !== 'inativo');
+  const accounts = (await accountsStore.getAll()).filter((a) => !clientStatus.isInactiveClient(a));
   const targets = req.body.clientId
     ? accounts.filter((a) => a.id === req.body.clientId)
     : accounts.filter((a) => reportService.normalizeSchedule(a.reportSchedule).enabled);
@@ -46,7 +47,7 @@ router.post('/generate', async (req, res) => {
 // (fica na Central como pendente); nunca envia nada.
 router.post('/weekly/:clientId', async (req, res) => {
   const account = (await accountsStore.getAll()).find((a) => a.id === req.params.clientId);
-  if (!account) return res.status(404).json({ error: 'Cliente não encontrado.' });
+  if (!account || clientStatus.isInactiveClient(account)) return res.status(404).json({ error: 'Cliente não encontrado.' });
   const range = reportService.lastDaysRange(7);
   const report = await reportService.generateFor(account, range, { sendMail: false, weekly: true });
   res.json({ ...report, hasShareLink: !!account.shareToken });

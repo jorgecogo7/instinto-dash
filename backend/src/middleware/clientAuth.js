@@ -1,5 +1,6 @@
 const { verifySessionToken } = require('../lib/auth');
 const accountsStore = require('../data/accountsStore');
+const clientStatus = require('../lib/clientStatus');
 
 // Exige um login de CLIENTE válido. Confere no banco se o acesso continua
 // ativo e se a senha não foi trocada depois do login (campo "v").
@@ -13,7 +14,7 @@ async function requireClientAuth(req, res, next) {
   try {
     const account = (await accountsStore.getAll()).find((a) => a.id === session.clientId);
     const access = account && account.clientAuth;
-    if (!account || account.status === 'inativo' || !access || access.v !== session.v) {
+    if (!account || clientStatus.isInactiveClient(account) || !access || access.v !== session.v) {
       return res.status(401).json({ error: 'Seu acesso foi alterado. Faça login de novo.' });
     }
     req.client = account;

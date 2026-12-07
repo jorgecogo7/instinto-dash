@@ -4624,8 +4624,13 @@
     ihRenderPendingEverywhere();
   }
   // Badge no menu Conexões e aviso na tela Hoje: quantos clientes têm pendência de integração.
+  function ihOperational(c){
+    const a = rawAccountsById[c.id];
+    if (a) return !isInactiveClient(a);
+    return !isInactiveClient({ status: c.status });
+  }
   function ihRenderPendingEverywhere(){
-    const bad = (IH.all && IH.all.clients || []).filter(c => c.level === 'bad');
+    const bad = (IH.all && IH.all.clients || []).filter(c => c.level === 'bad' && ihOperational(c));
     const badge = document.getElementById('navConnBadge');
     if (badge) { badge.textContent = bad.length; badge.style.display = bad.length && !CLIENT_MODE && !PUBLIC_TOKEN ? '' : 'none'; }
     const el = document.getElementById('hjIntegrations');
@@ -4648,7 +4653,7 @@
       box.innerHTML = `<div class="ih-banner">Não consegui conferir as integrações: ${escapeHtml(IH.allErr || 'erro desconhecido')}. <button type="button" class="btn-cancel" onclick="loadIntegrationHealth(true)">Tentar de novo</button></div>`;
       return;
     }
-    const d = IH.all, cl = d.clients || [];
+    const d = IH.all, cl = (d.clients || []).filter(ihOperational);
     const nBad = cl.filter(c => c.level === 'bad').length, nWarn = cl.filter(c => c.level === 'warn').length, nOk = cl.length - nBad - nWarn;
     const tok = d.token || {};
     const banners = [];
@@ -4751,9 +4756,14 @@
   const fmRate = (a, b) => b > 0 ? (a / b * 100) : 0;
   const fmPct = v => v.toFixed(1).replace('.', ',') + '%';
 
+  function fmVisibleInAgency(f){
+    if (!f.clientId) return true;
+    const a = rawAccountsById[f.clientId];
+    return !a || !isInactiveClient(a);
+  }
   function renderFormsList(){
     const inClient = WS !== 'agency' || CLIENT_MODE;
-    const shown = (inClient && !CLIENT_MODE) ? fmForms.filter(f => f.clientId === WS) : fmForms;
+    const shown = (inClient && !CLIENT_MODE) ? fmForms.filter(f => f.clientId === WS) : fmForms.filter(fmVisibleInAgency);
     document.querySelector('#fmListMode .topbar h1').textContent = CLIENT_MODE ? 'Formulários' : inClient ? `Formulários · ${rawAccountsById[WS]?.name || ''}` : 'Formulários';
     const fmFormsAll = fmForms;
     fmForms = shown;
@@ -5678,7 +5688,10 @@
   function renderReportsView(){
     const el = document.getElementById('rptList');
     if (!el) return;
-    const all = rptData.reports || [];
+    const all = (rptData.reports || []).filter(r => {
+      const a = rawAccountsById[r.clientId];
+      return !a || !isInactiveClient(a);
+    });
     const counts = { pending: all.filter(r => r.status !== 'sent').length, sent: all.filter(r => r.status === 'sent').length, all: all.length };
     document.getElementById('rptChips').innerHTML = [['pending', 'Prontos pra enviar'], ['sent', 'Enviados'], ['all', 'Todos']]
       .map(([k, l]) => `<button type="button" class="chip${rptFilter === k ? ' active' : ''}" onclick="rptFilter='${k}'; renderReportsView()">${l} (${counts[k]})</button>`).join('');
@@ -7084,7 +7097,8 @@
   let ovLast = null;
   let ovSeq = 0;
 
-  // Cadastro desativado: o seletor, a busca e os dropdowns equivalentes não listam.
+  // Cadastro desativado: o seletor, a busca, a lista da sidebar (o número ao lado
+  // de "Instinto Digital" conta só quem aparece) e os dropdowns equivalentes não listam.
   // A tela Clientes (aba Desativados) continua mostrando, para reativar.
   function isInactiveClient(a){
     const s = String((a && a.status) || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -7428,7 +7442,7 @@
     // NPS
     const el = document.getElementById('csNps');
     if (csNpsData && csNpsData.error) { el.innerHTML = `<div class="footnote" style="border:none;">⚠ ${escapeHtml(csNpsData.error)}</div>`; return; }
-    const names = Object.fromEntries(Object.values(rawAccountsById).map(a => [a.id, a.name]));
+    const names = Object.fromEntries(Object.values(rawAccountsById).filter(a => !isInactiveClient(a)).map(a => [a.id, a.name]));
     const all = Object.values((nd && nd.clients) || {}).flat().filter(x => names[x.clientId]).sort((a, b) => String(b.date).localeCompare(String(a.date)));
     if (!all.length) { el.innerHTML = '<div class="footnote" style="border:none; padding:4px 0;">Nenhuma nota registrada ainda. Pergunte ao cliente "De 0 a 10, quanto você indicaria a Instinto Digital para um amigo?" e registre a resposta em "+ Registrar NPS".</div>'; return; }
     el.innerHTML = `<div class="cc-qual" style="margin-bottom:12px;"><div><b>${nd.nps}</b><span>NPS</span></div><div><b style="color:var(--green)">${nd.promoters}</b><span>Promotores (9-10)</span></div><div><b>${nd.passives}</b><span>Neutros (7-8)</span></div><div><b style="color:var(--red)">${nd.detractors}</b><span>Detratores (0-6)</span></div></div>
@@ -7479,7 +7493,10 @@
       const res = await fetch(`${API_BASE_URL}/api/crm-overview`, { headers: authHeaders() });
       if (!res.ok) { el.innerHTML = ''; return; }
       const data = await res.json();
-      const rows = (data.clients || []).filter(c => c.newLeads || c.overdueTasks || c.dueTodayTasks)
+      const rows = (data.clients || []).filter(c => {
+        const a = rawAccountsById[c.clientId];
+        return (!a || !isInactiveClient(a)) && (c.newLeads || c.overdueTasks || c.dueTodayTasks);
+      })
         .sort((a, b) => (b.overdueTasks - a.overdueTasks) || (b.newLeads - a.newLeads));
       if (!rows.length) { el.innerHTML = '<div class="hj-al-box ok">✓ CRM em dia: nenhum lead novo esperando e nenhum follow-up atrasado</div>'; return; }
       const tot = k => rows.reduce((s, c) => s + (c[k] || 0), 0);
@@ -8795,6 +8812,7 @@
       populateClientSelectors();
       if (banner) banner.style.display = 'none';
       renderOvClientMenu();
+      if (typeof ALERTS !== 'undefined' && ALERTS && typeof renderAlertsEverywhere === 'function') renderAlertsEverywhere();
       if (!NAV.ready && !CLIENT_MODE && !PUBLIC_TOKEN) {   // 1º carregamento: reabre a tela salva na URL
         try { navApplyAdmin(navParse(), true); } catch (e) { console.warn('[nav] restore', e); }
         NAV.ready = true;
@@ -8846,7 +8864,11 @@
   function renderContractsAlertBanner(){
     const banner = document.getElementById('contractsAlertBanner');
     if (!banner) return;
-    const alerts = allContracts.filter(c => c.status === 'vencendo' || c.status === 'vencido');
+    const alerts = allContracts.filter(c => {
+      if (c.status !== 'vencendo' && c.status !== 'vencido') return false;
+      const a = rawAccountsById[c.accountId];
+      return !a || !isInactiveClient(a);
+    });
     if (!alerts.length) { banner.style.display = 'none'; return; }
     const hasVencido = alerts.some(c => c.status === 'vencido');
     banner.classList.toggle('has-vencido', hasVencido);
@@ -11967,9 +11989,17 @@
   }
   /* ALERT_ORDER_END */
 
+  // Alerta antigo de cliente que saiu da carteira continua no banco, mas não aparece.
+  function alertRecVisible(rec){
+    const a = rawAccountsById[rec && rec.clientId];
+    return !a || !isInactiveClient(a);
+  }
+  function visibleAlertClients(){
+    return (ALERTS && ALERTS.clients || []).filter(alertRecVisible);
+  }
   function naturalTodayAlertItems(){
     const sevOrder = { critical:0, warning:1, info:2 };
-    return ALERTS.clients.flatMap(rec => openAlerts(rec).map(a => ({ rec, a })))
+    return visibleAlertClients().flatMap(rec => openAlerts(rec).map(a => ({ rec, a })))
       .sort((x, y) => (sevOrder[x.a.severity] - sevOrder[y.a.severity]) || (new Date(y.a.since) - new Date(x.a.since)));
   }
   function orderedTodayAlertItems(){
@@ -11982,7 +12012,7 @@
   function naturalAlertsViewRecs(){
     const pick = (rec) => (rec.alerts || []).filter(a => alertsFilter === 'snoozed' ? alertIsSnoozed(rec, a)
       : !alertIsSnoozed(rec, a) && (alertsFilter === 'open' || a.severity === 'critical'));
-    return ALERTS.clients.map(rec => ({ rec, items: pick(rec) })).filter(x => x.items.length)
+    return visibleAlertClients().map(rec => ({ rec, items: pick(rec) })).filter(x => x.items.length)
       .sort((a, b) => (b.items.filter(i => i.severity === 'critical').length - a.items.filter(i => i.severity === 'critical').length) || a.rec.name.localeCompare(b.rec.name, 'pt-BR'));
   }
   function orderedAlertsViewRecs(){
@@ -12068,7 +12098,7 @@
 
   function renderAlertsEverywhere(){
     if (!ALERTS) return;
-    const all = ALERTS.clients.flatMap(c => openAlerts(c).map(a => ({ ...a, c })));
+    const all = visibleAlertClients().flatMap(c => openAlerts(c).map(a => ({ ...a, c })));
     const crit = all.filter(a => a.severity === 'critical').length;
     const badge = document.getElementById('navAlertsBadge');
     if (badge) { badge.textContent = all.length; badge.style.display = all.length ? '' : 'none'; badge.classList.toggle('crit', crit > 0); }
@@ -12106,14 +12136,15 @@
       ? `Última verificação ${sinceText(ALERTS.checkedAt)} (${new Date(ALERTS.checkedAt).toLocaleString('pt-BR', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' })}) · o sistema confere todas as contas a cada hora.`
       : 'Ainda não verificado.';
     const counts = { open:0, critical:0, snoozed:0 };
-    ALERTS.clients.forEach(rec => (rec.alerts || []).forEach(a => {
+    const alertClients = visibleAlertClients();
+    alertClients.forEach(rec => (rec.alerts || []).forEach(a => {
       if (alertIsSnoozed(rec, a)) counts.snoozed++; else { counts.open++; if (a.severity === 'critical') counts.critical++; }
     }));
     document.getElementById('alChips').innerHTML = [['open', 'Abertos'], ['critical', 'Críticos'], ['snoozed', 'Silenciados']].map(([id, label]) =>
       `<button type="button" class="chip${alertsFilter === id ? ' active' : ''}" onclick="alertsFilter='${id}'; alertsClientOrder=null; renderAlertsView()">${label} <b>${counts[id]}</b></button>`).join('');
     const recs = orderedAlertsViewRecs();
-    const okCount = ALERTS.clients.filter(rec => !openAlerts(rec).length).length;
-    const errs = ALERTS.clients.filter(rec => (rec.errors || []).length);
+    const okCount = alertClients.filter(rec => !openAlerts(rec).length).length;
+    const errs = alertClients.filter(rec => (rec.errors || []).length);
     list.innerHTML = (recs.length ? recs.map(({ rec, items }) => `
       <div class="al-client">
         <div class="al-client-head">
@@ -12141,6 +12172,8 @@
   function renderClientAlertBanner(){
     const el = document.getElementById('cdAlertBanner');
     if (!el) return;
+    const account = rawAccountsById[currentClientId];
+    if (account && isInactiveClient(account)) { el.innerHTML = ''; return; }
     const rec = (CLIENT_MODE || PUBLIC_TOKEN) ? null : alertsFor(currentClientId);
     const items = rec ? openAlerts(rec) : [];
     if (!items.length) { el.innerHTML = ''; return; }

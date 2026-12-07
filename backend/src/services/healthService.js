@@ -15,6 +15,7 @@ const metaService = require('./metaService');
 const googleService = require('./googleService');
 const googleQuota = require('../lib/googleQuota');
 const kpiPreference = require('../lib/kpiPreference');
+const clientStatus = require('../lib/clientStatus');
 
 const COVER_DAYS = 7;        // saldo deve cobrir pelo menos 7 dias
 const CRITICAL_DAYS = 2;     // até 2 dias de saldo = crítico
@@ -120,7 +121,7 @@ function ctrDropAlert(platform, imprByDate, clicksByDate) {
  * Usa só o que está salvo no cadastro (e os erros da verificação desta rodada).
  */
 function integrationAlerts(account, errors = [], realMeta = false) {
-  if (account.status === 'pausado' || account.status === 'inativo') return [];
+  if (account.status === 'pausado' || clientStatus.isInactiveClient(account)) return [];
   const out = [];
   const meta = account.meta || {}, google = account.google || {}, ig = account.instagramApi || {};
   const metaErr = errors.find((e) => e.platform === 'meta');
@@ -423,11 +424,12 @@ async function checkAccount(account, idx = 0, previous = null) {
 }
 
 function wantsIntegration(account) {
-  if (account.status === 'pausado' || account.status === 'inativo') return false;
+  if (account.status === 'pausado' || clientStatus.isInactiveClient(account)) return false;
   return !!(account.meta?.adAccountId || account.google?.customerId || account.instagramApi?.status === 'error');
 }
 function shouldCheck(account) {
-  if (account.status === 'inativo') return false;
+  // Cliente que saiu da carteira não gera alerta novo. O histórico fica gravado.
+  if (clientStatus.isInactiveClient(account)) return false;
   return account.meta?.status === 'connected' || account.google?.status === 'connected' || wantsIntegration(account);
 }
 
@@ -441,7 +443,8 @@ async function runAll({ clientId } = {}) {
     const results = [];
     let i = 0;
     for (const account of accounts) {
-      if (!shouldCheck(account)) { if (prev[account.id]) await healthStore.remove(account.id); continue; }
+      // Não apaga o histórico: a lista e os envios só ignoram quem está inativo.
+      if (!shouldCheck(account)) continue;
       const rec = await checkAccount(account, i++, prev[account.id]);
       await healthStore.save(rec);
       results.push(rec);
@@ -460,7 +463,7 @@ async function runAll({ clientId } = {}) {
 
 async function list() {
   const accounts = await accountsStore.getAll();
-  const alive = new Set(accounts.filter(shouldCheck).map((a) => a.id));
+  const alive = new Set(accounts.filter((a) => shouldCheck(a)).map((a) => a.id));
   return (await healthStore.getAll()).filter((r) => alive.has(r.clientId));
 }
 

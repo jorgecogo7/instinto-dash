@@ -8,6 +8,7 @@ const { visibilityOf } = require('../lib/clientAccess');
 const goalsLib = require('../lib/goals');
 const adStatusLogStore = require('../data/adStatusLogStore');
 const kpiPreference = require('../lib/kpiPreference');
+const clientStatus = require('../lib/clientStatus');
 
 /**
  * Relatórios automáticos: no dia agendado de cada cliente, monta a mensagem
@@ -311,7 +312,7 @@ async function runDue() {
   const accounts = await accountsStore.getAll();
   const out = [];
   for (const account of accounts) {
-    if (account.status === 'inativo') continue;
+    if (clientStatus.isInactiveClient(account)) continue;
     const schedule = normalizeSchedule(account.reportSchedule);
     if (!schedule.enabled) continue;
     const range = dueRange(schedule, today);

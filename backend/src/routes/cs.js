@@ -1,6 +1,7 @@
 const express = require('express');
 const nps = require('../services/npsService');
 const accountsStore = require('../data/accountsStore');
+const clientStatus = require('../lib/clientStatus');
 
 // Customer Success (só a agência): NPS dos clientes.
 const router = express.Router();
@@ -13,7 +14,7 @@ const fail = (res, err, fallback) => {
 
 router.get('/nps', async (req, res) => {
   try {
-    const accounts = await accountsStore.getAll();
+    const accounts = (await accountsStore.getAll()).filter((a) => !clientStatus.isInactiveClient(a));
     res.json(await nps.overview(accounts.map((a) => a.id)));
   } catch (err) { fail(res, err, 'Não foi possível carregar o NPS agora.'); }
 });
