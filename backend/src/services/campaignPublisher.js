@@ -722,6 +722,153 @@ async function appendAds(draft, account, { adSetName, ads, images = {}, videos =
   return { mock: false, adSetId: target.id, ids: out.ids, created: out.created, warnings: ctx.warnings };
 }
 
+/* ===================== Anúncios novos em conjunto que já existe (feito fora do módulo) ===================== */
+
+// Confere se o conjunto é da conta de anúncios do cliente e se o anúncio de referência é desse conjunto.
+// `set` e `ref` são o que a Meta devolve. Lança erro em português; não cria nada.
+function checkExistingAdSet(account, set, ref) {
+  const act = metaService.normalizeAdAccountId((account.meta || {}).adAccountId || '');
+  if (!set || !set.id) throw publishError('Conjunto não encontrado na Meta. Nada foi criado.', { status: 404 });
+  if (!act || metaService.normalizeAdAccountId(String(set.account_id || '')) !== act) {
+    throw publishError('Esse conjunto não é da conta de anúncios deste cliente. Nada foi criado.', { status: 403 });
+  }
+  if (ref && String(ref.adset_id || '') !== String(set.id)) {
+    throw publishError('O anúncio de referência não está neste conjunto. Nada foi criado.', { status: 422 });
+  }
+}
+
+// Criativo + anúncio PAUSADOS para um conjunto existente. Página, Instagram, botão e saudação do
+// WhatsApp vêm do anúncio de referência (quando ele tem); o que o anúncio novo define vence.
+// Melhorias de criativo (Advantage+) sempre desligadas. Função pura (testável sem a Meta).
+function buildExistingAdSetRequests(account, ctx, info, ads, { urlTags = '' } = {}) {
+  const m = account.meta || {};
+  const act = metaService.normalizeAdAccountId(m.adAccountId || '');
+  const set = info.set || {};
+  const refStory = (info.ref && info.ref.creative && info.ref.creative.object_story_spec) || {};
+  const refData = refStory.video_data || refStory.link_data || {};
+  const objective = set.destination_type === 'WHATSAPP' ? 'mensagens' : 'outro';
+  const meta = { pageId: refStory.page_id || m.pageId, igBusinessId: refStory.instagram_user_id || m.igBusinessId };
+  if (!meta.pageId) throw publishError('Sem Página do Facebook: nem o anúncio de referência nem o cadastro do cliente têm uma.', { status: 422 });
+  const tags = String(urlTags || '').replace(/^\?/, '');
+  const warn = (w) => ctx.warnings.push(w);
+  const assetIds = [];
+  for (const ad of ads) {
+    const id = ad.creative.assetId;
+    if (id && !assetIds.includes(id)) assetIds.push(id);
+  }
+  const requests = assetIds.map((id, i) => ({
+    key: `image_${i + 1}`, label: `Imagem ${i + 1}`, method: 'POST', path: `${act}/adimages`,
+    params: { bytes: `{imgb64_${i}}` }, pick: imageHashOf, sets: `imghash_${i}`,
+  }));
+  ads.forEach((ad, k) => {
+    const c = ad.creative;
+    if (objective !== 'mensagens' && !/^https:\/\//.test(String(c.link || ''))) {
+      throw publishError(`Informe o link de destino do anúncio "${ad.name}" (começando com https://).`, { status: 422 });
+    }
+    const isVideo = !!c.videoId;
+    let storySpec;
+    if (isVideo) {
+      const video = (ctx.videos || {})[c.videoId];
+      if (!video) throw publishError(`O vídeo do anúncio "${ad.name}" não foi encontrado. Envie o vídeo de novo.`);
+      storySpec = storyForVideo(meta, objective, c, video, warn, ad.name);
+    } else {
+      storySpec = storyFor(meta, objective, c, `{imghash_${assetIds.indexOf(c.assetId)}}`, tags, warn, ad.name);
+    }
+    const data = storySpec.video_data || storySpec.link_data;
+    if (objective === 'mensagens') {
+      if (refData.call_to_action && refData.call_to_action.type) data.call_to_action = JSON.parse(JSON.stringify(refData.call_to_action));
+      if (!data.page_welcome_message && refData.page_welcome_message) data.page_welcome_message = refData.page_welcome_message;
+    }
+    const creativeParams = {
+      name: `${ad.name} | Criativo`.slice(0, 255),
+      object_story_spec: storySpec,
+      degrees_of_freedom_spec: creativeOptOutSpec(),
+    };
+    if (isVideo && tags) creativeParams.url_tags = tags;
+    requests.push({
+      key: `creative_${k + 1}`, label: `Criativo: ${ad.name}`, method: 'POST', path: `${act}/adcreatives`,
+      params: creativeParams, pick: (r) => r.id, sets: `creative_${k}`,
+      record: { key: `creative_${k + 1}`, type: 'creative', name: ad.name }, optOutCreative: true,
+    });
+    requests.push({
+      key: `ad_${k + 1}`, label: `Anúncio: ${ad.name}`, method: 'POST', path: `${act}/ads`,
+      params: { name: ad.name, adset_id: String(set.id), creative: { creative_id: `{creative_${k}}` }, status: 'PAUSED' },
+      pick: (r) => r.id, sets: `ad_${k}`, record: { key: `ad_${k + 1}`, type: 'ad', name: ad.name },
+    });
+  });
+  assertCreatesPaused(requests);
+  return { requests, assetIds, objective };
+}
+
+async function adNamesInAdSet(adSetId) {
+  const names = new Set();
+  let after = '';
+  for (let page = 0; page < 10; page += 1) {
+    const params = { fields: 'name', limit: 100 };
+    if (after) params.after = after;
+    const got = await metaRequest('GET', `${adSetId}/ads`, params);
+    (got.data || []).forEach((a) => names.add(String(a.name || '').trim().toLowerCase()));
+    after = got.paging && got.paging.next && got.paging.cursors && got.paging.cursors.after;
+    if (!after) break;
+  }
+  return names;
+}
+
+/**
+ * Anúncios novos (PAUSADOS) num conjunto que já existe na Meta, mesmo que não tenha sido criado
+ * pelo módulo. Não cria nem altera campanha ou conjunto. `dryRun` monta tudo e devolve a prévia
+ * sem criar criativo nem anúncio.
+ */
+async function appendAdsToExistingAdSet(account, { adSetId, referenceAdId, ads, images = {}, videos = {}, urlTags = '', dryRun = false }) {
+  const r = readiness('meta');
+  if (!r.ok) throw publishError(`Publicação real desligada. Falta configurar: ${r.missing.join(', ')}.`, { status: 409 });
+  const live = r.mode === 'real';
+  const planned = ads.map((ad) => ({ name: ad.name, creative: spec.resolveAdCreative({}, ad), optOutCreative: true }));
+  let info;
+  if (live) {
+    const set = await metaRequest('GET', adSetId, { fields: 'id,name,account_id,campaign_id,status,effective_status,destination_type' });
+    const ref = referenceAdId
+      ? await metaRequest('GET', referenceAdId, { fields: 'id,name,adset_id,creative{id,object_story_spec}' })
+      : null;
+    checkExistingAdSet(account, set, ref);
+    info = { set, ref };
+  } else {
+    info = { set: { id: adSetId, name: '<conjunto>', destination_type: 'WHATSAPP' }, ref: null };
+  }
+  const objective = info.set.destination_type === 'WHATSAPP' ? 'mensagens' : 'outro';
+  const tmp = { name: '', currency: (account.meta && account.meta.currency) || 'BRL', spec: { objective, adSets: [{ name: info.set.name, ads: planned }] } };
+  const ctx = await resolveMetaContext(tmp, account, live, videos, { skipTargeting: true });
+  const { requests, assetIds } = buildExistingAdSetRequests(account, ctx, info, planned, { urlTags });
+  const adSet = { id: String(info.set.id), name: info.set.name, campaignId: info.set.campaign_id || null };
+  const reference = info.ref ? { id: info.ref.id, name: info.ref.name } : null;
+
+  if (!live || dryRun) {
+    const vars = {};
+    assetIds.forEach((id, i) => { vars[`imgb64_${i}`] = '<imagem em base64>'; });
+    const created = [];
+    requests.forEach((q) => {
+      const fake = `SIMULADO-${q.key}-${crypto.randomBytes(4).toString('hex')}`;
+      vars[q.sets] = fake;
+      if (q.record) created.push({ type: q.record.type, name: q.record.name, id: fake, adSetName: adSet.name });
+    });
+    return { mock: !live, dryRun: !!dryRun, adSet, reference, created, warnings: ctx.warnings, requests: previewOf(requests, vars, META_BASE) };
+  }
+
+  const existing = await adNamesInAdSet(adSet.id);
+  const dup = planned.filter((a) => existing.has(a.name.trim().toLowerCase())).map((a) => a.name);
+  if (dup.length) throw publishError(`Já existe anúncio com este nome no conjunto "${adSet.name}": ${dup.join(', ')}. Nada foi criado. Use outro nome.`, { status: 409 });
+
+  const vars = {};
+  assetIds.forEach((id, i) => {
+    const img = images[id];
+    if (!img || !img.data) throw publishError('Imagem do anúncio não encontrada. Envie a imagem de novo.', { status: 400 });
+    vars[`imgb64_${i}`] = Buffer.from(img.data).toString('base64');
+  });
+  const out = await runRequests(requests, vars, ctx);
+  out.created.forEach((c) => { c.adSetName = adSet.name; });
+  return { mock: false, dryRun: false, adSet, reference, ids: out.ids, created: out.created, warnings: ctx.warnings };
+}
+
 /* ===================== Google (Pesquisa) ===================== */
 
 function cleanCid(id) { return String(id || '').replace(/\D/g, ''); }
@@ -882,6 +1029,6 @@ async function metaWriteCheck() {
 }
 
 module.exports = {
-  publish, appendAds, buildAppendRequests, welcomeMessage, readiness, metaWriteCheck, buildMetaRequests, buildGoogleMutate, minorUnits, tzSuffix, metaRequest, googlePost, GOOGLE_API,
+  publish, appendAds, buildAppendRequests, appendAdsToExistingAdSet, buildExistingAdSetRequests, checkExistingAdSet, welcomeMessage, readiness, metaWriteCheck, buildMetaRequests, buildGoogleMutate, minorUnits, tzSuffix, metaRequest, googlePost, GOOGLE_API,
   creativeOptOutSpec, ADVANTAGE_CREATIVE_FEATURES,
 };
