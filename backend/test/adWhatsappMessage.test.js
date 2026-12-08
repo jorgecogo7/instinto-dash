@@ -31,7 +31,7 @@ function fakeMeta({ accountId = '777', postAdFails = false } = {}) {
     state.calls.push({ method: init.method || 'GET', path: p, params });
     if ((!init.method || init.method === 'GET') && p === '5001') {
       return json({ id: '5001', name: 'VAD04', account_id: accountId, adset_id: '9', status: 'ACTIVE', effective_status: 'ACTIVE',
-        creative: { id: 'c1', object_story_spec: { page_id: '111', video_data: { video_id: 'v1', message: 'texto', title: 'tit', call_to_action: { type: 'WHATSAPP_MESSAGE', value: { app_destination: 'WHATSAPP' } }, page_welcome_message: welcome('Quero saber mais sobre o conjunto casal') } } } });
+        creative: { id: 'c1', object_story_spec: { page_id: '111', video_data: { video_id: 'v1', image_hash: 'h1', image_url: 'https://x/y.jpg', message: 'texto', title: 'tit', call_to_action: { type: 'WHATSAPP_MESSAGE', value: { app_destination: 'WHATSAPP' } }, page_welcome_message: welcome('Quero saber mais sobre o conjunto casal') } } } });
     }
     if (init.method === 'POST' && p === 'act_777/adcreatives') return json({ id: 'c2' });
     if (init.method === 'POST' && p === '5001') return postAdFails ? json({ error: { message: 'falha', code: 1 } }, 400) : json({ success: true });
@@ -56,7 +56,7 @@ test('troca: cria criativo idêntico com o modelo novo, opt-out, e aponta o mesm
   assert.strictEqual(r.creativeNovoId, 'c2');
   const cr = st.calls.find((c) => c.path === 'act_777/adcreatives');
   const vd = JSON.parse(cr.params.object_story_spec).video_data;
-  assert.strictEqual(vd.video_id, 'v1'); assert.strictEqual(vd.title, 'tit'); assert.strictEqual(vd.message, 'texto');
+  assert.strictEqual(vd.video_id, 'v1'); assert.strictEqual(vd.image_hash, 'h1'); assert.ok(!('image_url' in vd)); assert.strictEqual(vd.title, 'tit'); assert.strictEqual(vd.message, 'texto');
   const w = JSON.parse(vd.page_welcome_message);
   assert.strictEqual(w.text_format.message.text, 'Oi! Aqui é a Oniflex.');
   assert.strictEqual(w.video_format.message.text, 'Oi! Aqui é a Oniflex.');

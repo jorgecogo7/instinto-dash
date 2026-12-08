@@ -139,7 +139,7 @@ app.post('/api/sync', requireAdminAuth, async (req, res) => {
   }
 });
 
-const RELEASE = '2026-12-08-mensagem-whatsapp-do-anuncio';
+const RELEASE = '2026-12-08-mensagem-whatsapp-do-anuncio-2';
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',

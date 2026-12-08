@@ -934,6 +934,8 @@ async function replaceAdWhatsappMessage(account, { adId, greeting = '', iceBreak
   if (dryRun) return { ...summary, alterado: false };
   const newStory = JSON.parse(JSON.stringify(story));
   newStory[key].page_welcome_message = JSON.stringify(rw.welcome);
+  // A leitura devolve image_hash e image_url juntos; a Meta só aceita um dos dois na criação.
+  if (newStory[key].image_hash && newStory[key].image_url) delete newStory[key].image_url;
   const params = {
     name: `${ad.name} | Criativo (mensagem ${new Date().toISOString().slice(0, 10)})`.slice(0, 255),
     object_story_spec: newStory,
