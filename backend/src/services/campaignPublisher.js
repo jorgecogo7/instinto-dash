@@ -869,6 +869,88 @@ async function appendAdsToExistingAdSet(account, { adSetId, referenceAdId, ads, 
   return { mock: false, dryRun: false, adSet, reference, ids: out.ids, created: out.created, warnings: ctx.warnings };
 }
 
+/**
+ * Troca a mensagem padrão do WhatsApp (saudação e perguntas rápidas) de um anúncio que já existe.
+ * Na Meta o criativo não se edita: lê o criativo atual do anúncio, cria um criativo idêntico só
+ * com o modelo de mensagem novo (melhorias de criativo desligadas) e aponta o MESMO anúncio para
+ * ele. O anúncio, o histórico e o status (ativo ou pausado) ficam como estavam; a Meta pode
+ * mandar o anúncio de novo para revisão. Não cria anúncio, conjunto nem campanha.
+ * `dryRun` só mostra o antes e o depois, sem criar nem alterar nada.
+ */
+function parseWelcome(raw) {
+  if (!raw) return null;
+  try { const o = typeof raw === 'string' ? JSON.parse(raw) : raw; return o && typeof o === 'object' ? o : null; } catch (_) { return null; }
+}
+
+// Função pura: devolve o modelo novo (objeto) e o resumo antes/depois.
+function rewriteWelcome(welcome, { greeting, iceBreakers }) {
+  const w = JSON.parse(JSON.stringify(welcome));
+  const tf = w.text_format || (w.text_format = { customer_action_type: 'ice_breakers', message: {} });
+  tf.message = tf.message || {};
+  const before = {
+    greeting: (tf.message.text || ''),
+    iceBreakers: ((tf.message.ice_breakers || []).map((i) => i.title)),
+  };
+  if (greeting) {
+    tf.message.text = greeting;
+    for (const k of ['image_format', 'video_format']) {
+      if (w[k] && w[k].message) w[k].message.text = greeting;
+    }
+  }
+  if (iceBreakers && iceBreakers.length) {
+    if (tf.customer_action_type !== 'ice_breakers') {
+      throw publishError('Este anúncio não usa perguntas rápidas (ice breakers) no WhatsApp. Nada foi alterado.', { status: 422 });
+    }
+    const old = tf.message.ice_breakers || [];
+    if (old.length && old.length !== iceBreakers.length) {
+      throw publishError(`O modelo atual tem ${old.length} pergunta(s) rápida(s); envie a mesma quantidade (${iceBreakers.length} enviada). Nada foi alterado.`, { status: 422 });
+    }
+    tf.message.ice_breakers = iceBreakers.map((title, i) => ({ ...(old[i] || {}), title }));
+  }
+  const after = { greeting: tf.message.text || '', iceBreakers: (tf.message.ice_breakers || []).map((i) => i.title) };
+  return { welcome: w, before, after };
+}
+
+async function replaceAdWhatsappMessage(account, { adId, greeting = '', iceBreakers = [], dryRun = false }) {
+  const r = readiness('meta');
+  if (!r.ok) throw publishError(`Publicação real desligada. Falta configurar: ${r.missing.join(', ')}.`, { status: 409 });
+  if (r.mode !== 'real') throw publishError('Modo de teste: não há anúncio real para alterar.', { status: 409 });
+  const act = metaService.normalizeAdAccountId((account.meta || {}).adAccountId || '');
+  const ad = await metaRequest('GET', adId, { fields: 'id,name,account_id,adset_id,status,effective_status,creative{id,name,object_story_spec,url_tags}' });
+  if (!ad || !ad.id) throw publishError('Anúncio não encontrado na Meta. Nada foi alterado.', { status: 404 });
+  if (!act || metaService.normalizeAdAccountId(String(ad.account_id || '')) !== act) {
+    throw publishError('Esse anúncio não é da conta de anúncios deste cliente. Nada foi alterado.', { status: 403 });
+  }
+  const cr = ad.creative || {};
+  const story = cr.object_story_spec;
+  const key = story && (story.video_data ? 'video_data' : story.link_data ? 'link_data' : null);
+  if (!key) throw publishError('Não consegui ler o criativo deste anúncio (precisa ser de vídeo ou imagem simples). Nada foi alterado.', { status: 422 });
+  const welcome = parseWelcome(story[key].page_welcome_message);
+  if (!welcome) throw publishError('Este anúncio não tem mensagem padrão do WhatsApp para trocar. Nada foi alterado.', { status: 422 });
+  const rw = rewriteWelcome(welcome, { greeting, iceBreakers });
+  const same = JSON.stringify(rw.before) === JSON.stringify(rw.after);
+  const summary = { ad: { id: ad.id, name: ad.name, status: ad.status, effectiveStatus: ad.effective_status, adSetId: ad.adset_id }, creativeAnteriorId: cr.id, antes: rw.before, depois: rw.after, dryRun: !!dryRun };
+  if (same) throw publishError('A mensagem nova é igual à atual. Nada foi alterado.', { status: 422 });
+  if (dryRun) return { ...summary, alterado: false };
+  const newStory = JSON.parse(JSON.stringify(story));
+  newStory[key].page_welcome_message = JSON.stringify(rw.welcome);
+  const params = {
+    name: `${ad.name} | Criativo (mensagem ${new Date().toISOString().slice(0, 10)})`.slice(0, 255),
+    object_story_spec: newStory,
+    degrees_of_freedom_spec: creativeOptOutSpec(),
+  };
+  if (cr.url_tags) params.url_tags = cr.url_tags;
+  const made = await metaRequest('POST', `${act}/adcreatives`, params);
+  try {
+    await metaRequest('POST', ad.id, { creative: { creative_id: made.id } });
+  } catch (err) {
+    err.partialCreated = [{ type: 'creative', id: made.id }];
+    err.message = `${err.message} (o criativo novo ${made.id} foi criado, mas o anúncio continua com o antigo)`;
+    throw err;
+  }
+  return { ...summary, alterado: true, creativeNovoId: made.id };
+}
+
 /* ===================== Google (Pesquisa) ===================== */
 
 function cleanCid(id) { return String(id || '').replace(/\D/g, ''); }
@@ -1030,5 +1112,5 @@ async function metaWriteCheck() {
 
 module.exports = {
   publish, appendAds, buildAppendRequests, appendAdsToExistingAdSet, buildExistingAdSetRequests, checkExistingAdSet, welcomeMessage, readiness, metaWriteCheck, buildMetaRequests, buildGoogleMutate, minorUnits, tzSuffix, metaRequest, googlePost, GOOGLE_API,
-  creativeOptOutSpec, ADVANTAGE_CREATIVE_FEATURES,
+  creativeOptOutSpec, ADVANTAGE_CREATIVE_FEATURES, replaceAdWhatsappMessage, rewriteWelcome,
 };
