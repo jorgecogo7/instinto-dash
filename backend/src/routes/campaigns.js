@@ -401,6 +401,34 @@ router.post('/adsets/:adSetId/append-ads', async (req, res) => {
   }
 });
 
+// POST /ads/:adId/whatsapp-message {greeting?, iceBreakers:[...], dryRun?} : só admin.
+// Troca a mensagem padrão do WhatsApp (saudação e perguntas rápidas) de um anúncio que já existe:
+// cria um criativo idêntico com o modelo novo e aponta o MESMO anúncio para ele (status mantido).
+router.post('/ads/:adId/whatsapp-message', async (req, res) => {
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Só o administrador troca a mensagem padrão de um anúncio.' });
+  const account = await loadClient(req, res);
+  if (!account) return;
+  const adId = String(req.params.adId || '');
+  if (!/^\d{5,30}$/.test(adId)) return res.status(400).json({ error: 'ID do anúncio inválido.' });
+  if (!(account.meta || {}).adAccountId) return res.status(422).json({ error: 'Este cliente não tem conta de anúncios da Meta cadastrada (aba Integrações).' });
+  const greeting = clean(req.body.greeting, 300);
+  const iceBreakers = Array.isArray(req.body.iceBreakers) ? req.body.iceBreakers.map((t) => clean(t, 200)).filter(Boolean) : [];
+  if (!greeting && !iceBreakers.length) return res.status(400).json({ error: 'Informe a saudação e/ou as perguntas rápidas novas.' });
+  if (iceBreakers.length > 4) return res.status(400).json({ error: 'No máximo 4 perguntas rápidas.' });
+  const tooLong = iceBreakers.find((t) => t.length > 80);
+  if (tooLong) return res.status(400).json({ error: `A pergunta rápida passa de 80 caracteres: "${tooLong}".` });
+  if ([greeting, ...iceBreakers].some((t) => t.includes('\u2014'))) return res.status(400).json({ error: 'Sem travessão (—) nos textos.' });
+  try {
+    const result = await publisher.replaceAdWhatsappMessage(account, { adId, greeting, iceBreakers, dryRun: req.body.dryRun === true });
+    if (result.alterado) console.info(`[campanhas] ${who(req).by} trocou a mensagem do WhatsApp do anúncio ${adId} (${account.id})`);
+    return res.json(result);
+  } catch (err) {
+    console.error('Trocar mensagem do WhatsApp do anúncio falhou:', err.message);
+    const status = err.status && err.status >= 400 && err.status < 500 ? err.status : 502;
+    return res.status(status).json({ error: err.message, partial: err.partialCreated || [] });
+  }
+});
+
 // POST /assets {dataUrl, name} : imagem do criativo (JPG ou PNG, até 5 MB).
 router.post('/assets', async (req, res) => {
   const account = await loadClient(req, res);
