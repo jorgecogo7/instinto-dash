@@ -167,7 +167,7 @@ const clientRouter = buildRouter(async (req) => {
 const overviewRouter = express.Router();
 overviewRouter.get('/', async (req, res) => {
   try {
-    const accounts = (await accountsStore.getAll()).filter((a) => !clientStatus.isInactiveClient(a));
+    const accounts = (await accountsStore.getAll()).filter((a) => clientStatus.isOperationalClient(a));
     const names = new Map(accounts.map((a) => [a.id, a.name]));
     const rows = await crm.overview(accounts.map((a) => a.id));
     res.json({ clients: rows.map((r) => ({ ...r, name: names.get(r.clientId) || r.clientId })) });

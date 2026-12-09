@@ -28,7 +28,7 @@ async function findClient(id) {
 // Lista e leituras dos gestores: quem saiu da carteira não entra na operação.
 async function findOperationalClient(id) {
   const account = await findClient(id);
-  if (!account || clientStatus.isInactiveClient(account)) return null;
+  if (!account || !clientStatus.isOperationalClient(account)) return null;
   return account;
 }
 
@@ -124,7 +124,7 @@ machineRouter.get('/me', (req, res) => {
 });
 
 machineRouter.get('/clients', async (req, res) => {
-  const all = (await accountsStore.getAll()).filter((a) => !clientStatus.isInactiveClient(a));
+  const all = (await accountsStore.getAll()).filter((a) => clientStatus.isOperationalClient(a));
   res.json({
     clients: all.map((a) => ({
       id: a.id, name: a.name, niche: a.niche || null, status: a.status || null, platforms: platformFlags(a),

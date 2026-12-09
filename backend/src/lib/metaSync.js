@@ -179,7 +179,7 @@ async function syncAccount(accountId, { trigger = 'manual' } = {}) {
 async function runDue() {
   const done = [];
   for (const account of await accountsStore.getAll()) {
-    if (clientStatus.isInactiveClient(account)) continue;
+    if (!clientStatus.isOperationalClient(account)) continue;
     const meta = account.meta || {};
     const sync = meta.sync || {};
     if (!sync.enabled || meta.status !== 'connected' || !meta.adAccountId) continue;

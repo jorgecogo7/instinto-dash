@@ -59,6 +59,8 @@ function loadSwitcher() {
     'var __sbLabel = "";',
     'var __wsList = "";',
     extractFunction(html, 'isInactiveClient'),
+    extractFunction(html, 'isInternalClient'),
+    extractFunction(html, 'isOutOfOperation'),
     extractFunction(html, 'clientAgency'),
     extractFunction(html, 'ovActiveAccounts'),
     extractFunction(html, 'renderWsMenu'),
@@ -172,6 +174,8 @@ test('a lista da sidebar esconde inativo e o número do grupo acompanha', () => 
     'const statusLabel = s => s==="on" ? "Conectado" : "Não conectado";',
     'var rawAccountsById = {};',
     extractFunction(html, 'isInactiveClient'),
+    extractFunction(html, 'isInternalClient'),
+    extractFunction(html, 'isOutOfOperation'),
     extractFunction(html, 'clientAgency'),
     extractFunction(html, 'sidebarClientRow'),
     extractFunction(html, 'sbItemAvailable'),
@@ -248,6 +252,69 @@ test('a lista da sidebar esconde inativo e o número do grupo acompanha', () => 
   assert.deepEqual(ctx.visibleAlertClients().map((c) => c.clientId), ['arvis', 'sumiu']);
 });
 
+test('cliente interno aparece na sidebar com o selo Interno e não entra na contagem', () => {
+  const src = [
+    'function escapeHtml(s){ return String(s == null ? "" : s); }',
+    'const initials = n => String(n || "?").split(" ").slice(0,2).map(w => (w[0] || "")).join("").toUpperCase();',
+    'const dotColor = s => "gray";',
+    'const statusLabel = s => "Não conectado";',
+    'var rawAccountsById = {};',
+    extractFunction(html, 'isInactiveClient'),
+    extractFunction(html, 'isInternalClient'),
+    extractFunction(html, 'isOutOfOperation'),
+    extractFunction(html, 'clientAgency'),
+    extractFunction(html, 'sidebarClientRow'),
+    extractFunction(html, 'sbItemAvailable'),
+    extractFunction(html, 'sbSyncGroupCounts'),
+    extractFunction(html, 'renderSidebarAndConnections'),
+  ].join('\n');
+  function makeList(){
+    const n = { children: [] };
+    Object.defineProperty(n, 'innerHTML', { set(v){ if (v === '') n.children.length = 0; }, get(){ return ''; } });
+    n.appendChild = (c) => { n.children.push(c); return c; };
+    return n;
+  }
+  function makeGroup(list){
+    const count = { textContent: '' };
+    return {
+      style: { display: '' },
+      classList: { contains(){ return false; } },
+      querySelector(sel){ return sel === '.nav-group-count' ? count : null; },
+      querySelectorAll(sel){ return sel === '.nav-item, .client-item' ? list.children.slice() : []; },
+      count,
+    };
+  }
+  const instinto = makeList();
+  const groups = [makeGroup(instinto), makeGroup(makeList())];
+  const els = { clientList: instinto, clientListTrafegar: groups[1] };
+  const document = {
+    body: { classList: { contains(){ return false; } } },
+    getElementById(id){ return els[id] || null; },
+    querySelectorAll(sel){ return sel === '.nav-group' ? groups : []; },
+    createElement(){
+      const row = { style: { display: '' }, dataset: {}, className: '', innerHTML: '' };
+      row.classList = { contains(c){ return String(row.className).split(/\s+/).includes(c); } };
+      return row;
+    },
+  };
+  const ctx = { document, rawAccountsById: {}, console };
+  vm.createContext(ctx);
+  vm.runInContext(src, ctx);
+  ctx.renderSidebarAndConnections([
+    { id: 'abmix', name: 'Abmix', status: 'ativo', agency: 'instinto', meta: 'on', google: 'on', ig: 'on' },
+    { id: 'instinto', name: 'Instinto Digital', status: 'ativo', internal: true, agency: 'instinto', meta: 'on', google: 'off', ig: 'off' },
+    { id: 'arvis', name: 'Arvis', status: 'pausado', agency: 'instinto', meta: 'on', google: 'off', ig: 'on' },
+  ]);
+  const joined = instinto.children.map((row) => row.innerHTML).join('\n');
+  assert.match(joined, /Abmix/);
+  assert.match(joined, /Arvis/);
+  assert.match(joined, /Instinto Digital/);
+  assert.match(joined, /Interno/);
+  assert.equal(groups[0].count.textContent, '2');
+  const internalRow = instinto.children.find((row) => String(row.innerHTML).includes('Instinto Digital'));
+  assert.equal(internalRow.classList.contains('client-internal'), true);
+});
+
 test('a tela Clientes continua com a aba Desativados e o botão Reativar', () => {
   assert.match(html, /data-status-filter="desativados"/);
   assert.match(html, /match: s => isInactiveClient\(\{ status: s \}\)/);
@@ -309,6 +376,18 @@ test('a API devolve inativo para o painel e grava o sinônimo como inativo', asy
 
     const bad = await request(port, 'PATCH', '/api/accounts/s-ntese-moema', { token: admin, body: { status: 'suspenso' } });
     assert.equal(bad.status, 400);
+
+    const marked = await request(port, 'PATCH', '/api/accounts/s-ntese-moema', { token: admin, body: { internal: true } });
+    assert.equal(marked.status, 200);
+    assert.equal(marked.json.internal, true);
+    assert.equal(marked.json.status, 'inativo');
+
+    const unmarked = await request(port, 'PATCH', '/api/accounts/s-ntese-moema', { token: admin, body: { internal: false } });
+    assert.equal(unmarked.status, 200);
+    assert.equal(unmarked.json.internal, false);
+
+    const nonsense = await request(port, 'PATCH', '/api/accounts/s-ntese-moema', { token: admin, body: { internal: 'talvez' } });
+    assert.equal(nonsense.status, 400);
   } finally {
     server.close();
     accountsStore.getAll = orig.getAll;

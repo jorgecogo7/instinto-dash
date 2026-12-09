@@ -58,10 +58,19 @@ app.use((req, res, next) => {
   }
   next();
 });
-// rawBody: o webhook do WhatsApp confere a assinatura em cima dos bytes originais.
+// Histórico da coexistência chega em blocos grandes. Só /api/whatsapp/ sobe
+// para 10 MB. A assinatura continua em cima dos bytes originais (rawBody).
+const whatsappJson = express.json({
+  limit: '10mb',
+  verify: (req, res, buf) => { req.rawBody = buf; },
+});
+app.use((req, res, next) => {
+  if ((req.originalUrl || '').startsWith('/api/whatsapp/')) return whatsappJson(req, res, next);
+  next();
+});
 app.use(express.json({ limit: '100kb', verify: (req, res, buf) => {
   const url = req.originalUrl || '';
-  if (url.startsWith('/api/whatsapp/') || url.startsWith('/api/meta/webhook')) req.rawBody = buf;
+  if (url.startsWith('/api/meta/webhook')) req.rawBody = buf;
 } }));
 
 app.use(securityHeaders);
@@ -85,6 +94,13 @@ app.use((req, res, next) => {
   next();
 });
 app.use(rateLimit);
+
+// Embedded Signup (coexistência). O webhook continua acima, sem login.
+// Este GET é público de propósito: o config_id não é segredo e o painel
+// precisa dele antes do FB.login. O POST exige o login da agência.
+const whatsappRoutes = require('./routes/whatsapp');
+app.get('/api/whatsapp/embedded-signup', whatsappRoutes.publicEsConfig);
+app.post('/api/whatsapp/embedded-signup', requireAdminAuth, whatsappRoutes.completeEs);
 
 // Login — a única rota administrativa que NÃO exige estar logado (óbvio, é ela que gera o login).
 app.use('/api/auth', authRoutes);
@@ -139,7 +155,7 @@ app.post('/api/sync', requireAdminAuth, async (req, res) => {
   }
 });
 
-const RELEASE = '2026-12-08-mensagem-whatsapp-do-anuncio-2';
+const RELEASE = '2026-12-09-whatsapp-coexistencia';
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',

@@ -3,3 +3,11 @@
   RewriteEngine On
   RewriteRule ^f/([A-Za-z0-9-]+)/?$ form.html?f=$1 [L,QSA]
 </IfModule>
+
+# O painel é uma página com script e estilo no próprio HTML. O botão
+# "Conectar WhatsApp (coexistência)" carrega o SDK em connect.facebook.net
+# e abre um quadro do facebook.com (Embedded Signup). https: permanece
+# liberado para não cortar a API, imagens da Meta nem o Tag Manager.
+<IfModule mod_headers.c>
+  Header set Content-Security-Policy "default-src 'self' https: data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://connect.facebook.net https://*.facebook.net https:; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src 'self' https: wss:; frame-src https://www.facebook.com https://web.facebook.com https://*.facebook.com https:; media-src 'self' https: blob: data:; worker-src 'self' blob:; frame-ancestors 'self'"
+</IfModule>

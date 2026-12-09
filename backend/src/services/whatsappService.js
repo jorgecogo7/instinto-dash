@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const config = require('../config');
 const crmStore = require('../data/crmStore');
+const accountsStore = require('../data/accountsStore');
 const crm = require('./crmService');
 const attribution = require('../lib/attribution');
 
@@ -15,8 +16,14 @@ const attribution = require('../lib/attribution');
  * - Em modo de teste (USE_MOCK_DATA=true) nada é enviado para a Meta: a
  *   mensagem fica gravada como "simulada".
  *
+ * Coexistência (app WhatsApp Business + Cloud API): o mesmo webhook também
+ * recebe smb_message_echoes, history, smb_app_state_sync e account_update.
+ * Sem WHATSAPP_ES_CONFIG_ID e sem esses campos, o caminho antigo (messages
+ * e statuses) continua igual.
+ *
  * Variáveis de ambiente (hPanel): WHATSAPP_TOKEN, WHATSAPP_VERIFY_TOKEN,
- * WHATSAPP_APP_SECRET (ou META_APP_SECRET), WHATSAPP_API_VERSION (opcional).
+ * WHATSAPP_APP_SECRET (ou META_APP_SECRET), WHATSAPP_API_VERSION (opcional),
+ * WHATSAPP_ES_CONFIG_ID (opcional, não é segredo).
  */
 
 const { CrmError, uid, nowIso, str } = crm;
@@ -77,26 +84,67 @@ async function dealForContact(clientId, contactId) {
   return deals.find((d) => d.contactId === contactId) || null;
 }
 
-// Mensagem recebida (do webhook ou simulada). Cria contato, conversa e,
-// se o contato ainda não tem negócio, um lead na primeira etapa.
-async function receiveInbound(clientId, { from, profileName, text, type, waId, at, referral }) {
-  const phone = str(from, 40).replace(/\D/g, '');
-  if (!phone) return null;
-  let contact = await crmStore.findContactByPhone(clientId, phone);
-  const ts = at || nowIso();
+// BSUID (business-scoped user id): a Meta manda user_id quando o telefone não vem.
+function cleanUserId(v) {
+  const s = str(v, 128);
+  if (!s || s.length < 3 || !/^[A-Za-z0-9._:-]+$/.test(s)) return null;
+  return s;
+}
+
+function onlyDigits(v) {
+  return String(v || '').replace(/\D/g, '');
+}
+
+function samePhone(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  return a.length >= 8 && b.length >= 8 && (a.endsWith(b) || b.endsWith(a));
+}
+
+function tsOf(m) {
+  if (!m || m.timestamp == null || m.timestamp === '') return null;
+  const n = Number(m.timestamp);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return new Date(n * 1000).toISOString();
+}
+
+// Mensagem recebida (do webhook ou simulada) ou gravada a partir do app / histórico.
+// Sem telefone, casa pelo user_id. direction 'out' não mexe na janela de 24h.
+async function receiveInbound(clientId, input) {
+  const opts = input || {};
+  const phone = str(opts.from, 40).replace(/\D/g, '');
+  const userId = cleanUserId(opts.userId);
+  if (!phone && !userId) return null;
+  const direction = opts.direction === 'out' ? 'out' : 'in';
+  const history = !!opts.history;
+  const touchWindow = opts.touchWindow !== false && direction === 'in';
+  const createDeal = opts.createDeal !== false && direction === 'in' && !history;
+  const countUnread = opts.countUnread !== false && direction === 'in' && !history;
+  const ts = opts.at || (history ? new Date(0).toISOString() : nowIso());
+  let contact = phone ? await crmStore.findContactByPhone(clientId, phone) : null;
+  if (!contact && userId) contact = await crmStore.findContactByUserId(clientId, userId);
   const created = !contact;
   let dirty = false;
+  const profileName = opts.profileName;
+  const phoneLabel = phone ? `+${phone}` : null;
   if (!contact) {
     contact = {
-      id: uid(), clientId, name: str(profileName, 120) || `+${phone}`, phone: `+${phone}`, email: null, company: null,
+      id: uid(), clientId,
+      name: str(profileName, 120) || phoneLabel || 'Contato WhatsApp',
+      phone: phoneLabel, userId: userId || null, email: null, company: null,
       tags: [], notes: null, source: 'whatsapp', createdAt: ts, updatedAt: ts, attribution: null,
     };
-  } else if (profileName && (!contact.name || contact.name === contact.phone || contact.name === `+${phone}`)) {
-    contact.name = str(profileName, 120);
-    contact.updatedAt = nowIso();
-    dirty = true;
+  } else {
+    if (userId && contact.userId !== userId) { contact.userId = userId; dirty = true; }
+    if (phoneLabel && !contact.phone) { contact.phone = phoneLabel; dirty = true; }
+    const placeholder = !contact.name || contact.name === contact.phone || contact.name === phoneLabel || contact.name === 'Contato WhatsApp';
+    if (profileName && placeholder) {
+      contact.name = str(profileName, 120);
+      dirty = true;
+    }
+    if (dirty) contact.updatedAt = nowIso();
   }
-  let touch = attribution.parseWhatsappReferral(referral, ts);
+  let touch = attribution.parseWhatsappReferral(opts.referral, ts);
   if (touch) touch = await crm.prepareTouch(clientId, touch);
   else if (!contact.attribution || !contact.attribution.first) touch = attribution.organicTouch('whatsapp', ts);
   if (touch && attribution.applyTouch(contact, touch)) dirty = true;
@@ -104,41 +152,68 @@ async function receiveInbound(clientId, { from, profileName, text, type, waId, a
   else if (dirty) await crmStore.saveContact(clientId, contact);
 
   let conv = await crmStore.getConversationByContact(clientId, contact.id);
-  if (!conv) conv = { id: uid(), contactId: contact.id, assignee: null, unread: 0, status: 'open', createdAt: ts };
-  const msg = { id: uid(), conversationId: conv.id, direction: 'in', type: type || 'text', text: str(text, 4096), at: ts, status: 'received', waId: waId || null };
+  if (!conv) {
+    conv = {
+      id: uid(), contactId: contact.id, assignee: null, unread: 0, status: 'open', createdAt: ts,
+      lastAt: null, lastText: '', lastDirection: null, lastInboundAt: null,
+    };
+  }
+  const msg = {
+    id: uid(), conversationId: conv.id, direction, type: opts.type || 'text', text: str(opts.text, 4096),
+    at: ts, status: opts.status || (direction === 'out' ? 'sent' : 'received'), waId: opts.waId || null,
+    by: opts.by || null,
+  };
   const isNew = await crmStore.addMessage(clientId, msg);
-  if (!isNew) return { duplicate: true };
-  Object.assign(conv, { lastAt: ts, lastText: msg.text.slice(0, 160), lastDirection: 'in', lastInboundAt: ts, unread: (conv.unread || 0) + 1, status: 'open' });
+  if (!isNew) return { duplicate: true, contact, conversation: conv };
+  const nextMs = Date.parse(ts);
+  const prevMs = conv.lastAt ? Date.parse(conv.lastAt) : 0;
+  if (!history || !conv.lastAt || (Number.isFinite(nextMs) && nextMs >= prevMs)) {
+    conv.lastAt = ts;
+    conv.lastText = msg.text.slice(0, 160);
+    conv.lastDirection = direction;
+  }
+  if (touchWindow) {
+    if (!history) conv.lastInboundAt = ts;
+    else if (!conv.lastInboundAt || (Number.isFinite(nextMs) && nextMs >= Date.parse(conv.lastInboundAt))) conv.lastInboundAt = ts;
+  }
+  if (countUnread) {
+    conv.unread = (conv.unread || 0) + 1;
+    conv.status = 'open';
+  }
   await crmStore.saveConversation(clientId, conv);
 
-  let deal = await dealForContact(clientId, contact.id);
-  if (!deal) {
-    const pipeline = await crm.getPipeline(clientId);
-    const funnel = pipeline.funnels[0];
-    deal = {
-      id: uid(), clientId, funnelId: funnel.id, contactId: contact.id,
-      name: contact.name, phone: contact.phone, email: null, company: null,
-      source: 'whatsapp', sourceDetail: 'WhatsApp', unseen: true, value: null, owner: null, tags: [], notes: null,
-      attribution: contact.attribution || null,
-      stageId: funnel.stages[0].id, stageChangedAt: ts, createdAt: ts, updatedAt: ts, history: [],
-    };
-    const adName = contact.attribution && contact.attribution.first && (contact.attribution.first.adName || contact.attribution.first.headline);
-    crm.pushHistory(deal, {
-      type: 'created', by: { role: 'system', name: 'WhatsApp' }, to: deal.stageId,
-      text: adName ? `Chegou pelo WhatsApp, anúncio "${adName}"` : 'Chegou pelo WhatsApp',
-    });
-    await crmStore.addDeal(clientId, deal);
+  let deal = null;
+  if (createDeal) {
+    deal = await dealForContact(clientId, contact.id);
+    if (!deal) {
+      const pipeline = await crm.getPipeline(clientId);
+      const funnel = pipeline.funnels[0];
+      deal = {
+        id: uid(), clientId, funnelId: funnel.id, contactId: contact.id,
+        name: contact.name, phone: contact.phone, email: null, company: null,
+        source: 'whatsapp', sourceDetail: 'WhatsApp', unseen: true, value: null, owner: null, tags: [], notes: null,
+        attribution: contact.attribution || null,
+        stageId: funnel.stages[0].id, stageChangedAt: ts, createdAt: ts, updatedAt: ts, history: [],
+      };
+      const adName = contact.attribution && contact.attribution.first && (contact.attribution.first.adName || contact.attribution.first.headline);
+      crm.pushHistory(deal, {
+        type: 'created', by: { role: 'system', name: 'WhatsApp' }, to: deal.stageId,
+        text: adName ? `Chegou pelo WhatsApp, anúncio "${adName}"` : 'Chegou pelo WhatsApp',
+      });
+      await crmStore.addDeal(clientId, deal);
+    }
   }
   return { contact, conversation: conv, message: msg, deal };
 }
 
 // Uma mensagem do webhook, pronta para o CRM. Reação não vira mensagem.
 // O referral (Click-to-WhatsApp) segue junto para a origem do contato.
-function inboundFromMessage(m, profileName) {
+function inboundFromMessage(m, profileName, userId) {
   const text = textOf(m);
   if (text === null || !m) return null;
   return {
     from: m.from,
+    userId: userId || null,
     profileName: profileName || null,
     text,
     type: m.type,
@@ -148,28 +223,227 @@ function inboundFromMessage(m, profileName) {
   };
 }
 
-// Corpo do webhook da Meta: entry[].changes[].value com metadata.phone_number_id,
-// contacts[], messages[] e statuses[].
+function contactMaps(contacts) {
+  const names = new Map();
+  const userByPhone = new Map();
+  const namesByUser = new Map();
+  for (const c of contacts || []) {
+    const name = c && c.profile && c.profile.name;
+    const userId = cleanUserId(c && (c.user_id || c.wa_user_id));
+    if (c && c.wa_id) {
+      names.set(c.wa_id, name);
+      if (userId) userByPhone.set(String(c.wa_id), userId);
+    }
+    if (userId) namesByUser.set(userId, name);
+  }
+  return { names, userByPhone, namesByUser };
+}
+
+function historyDirection(m, threadId, businessPhone) {
+  const from = onlyDigits(m && m.from);
+  const biz = onlyDigits(businessPhone);
+  if (samePhone(from, biz)) return 'out';
+  const thread = onlyDigits(threadId);
+  if (from && thread && !samePhone(from, thread)) return 'out';
+  return 'in';
+}
+
+function historyStatus(m, direction) {
+  const raw = m && m.history_context && String(m.history_context.status || '').toLowerCase();
+  if (raw === 'played') return 'read';
+  if (['sent', 'delivered', 'read', 'failed'].includes(raw)) return raw;
+  return direction === 'out' ? 'sent' : 'received';
+}
+
+async function rememberMessage(clientId, item, bucket, result) {
+  if (!item) return;
+  try {
+    const r = await receiveInbound(clientId, item);
+    if (r && !r.duplicate) result[bucket] += 1;
+  } catch (err) {
+    result.errors += 1;
+    console.error('WhatsApp: não guardei uma mensagem:', err && err.message);
+  }
+}
+
+async function handleEchoes(clientId, value, result) {
+  const echoes = (value && (value.message_echoes || value.echoes)) || [];
+  for (const m of echoes) {
+    const text = textOf(m);
+    if (text === null || !m) continue;
+    const userId = cleanUserId(m.to_user_id || m.recipient_user_id);
+    await rememberMessage(clientId, {
+      from: m.to || null,
+      userId,
+      text,
+      type: m.type,
+      waId: m.id,
+      at: tsOf(m) || nowIso(),
+      direction: 'out',
+      touchWindow: false,
+      createDeal: false,
+      countUnread: false,
+      status: 'sent',
+      by: { role: 'system', name: 'App do WhatsApp' },
+    }, 'echoes', result);
+  }
+}
+
+async function handleHistory(clientId, value, result) {
+  const chunks = Array.isArray(value && value.history) ? value.history : [];
+  const topErrors = (value && value.errors) || [];
+  const declined = [...topErrors, ...chunks.flatMap((c) => (c && c.errors) || [])]
+    .some((e) => Number(e && e.code) === 2593109);
+  if (declined) {
+    result.historyDeclined += 1;
+    console.log('WhatsApp: o cliente não compartilhou o histórico no app (2593109). Nada a importar.');
+  }
+  const biz = value && value.metadata && value.metadata.display_phone_number;
+  for (const chunk of chunks) {
+    for (const thread of (chunk && chunk.threads) || []) {
+      const msgs = [...(thread.messages || [])].sort((a, b) => Number(a.timestamp || 0) - Number(b.timestamp || 0));
+      for (const m of msgs) {
+        const text = textOf(m);
+        if (text === null || !m) continue;
+        const direction = historyDirection(m, thread.id, biz);
+        const customer = direction === 'out' ? (m.to || thread.id) : (m.from || thread.id);
+        const userId = cleanUserId(direction === 'in' ? (m.from_user_id || m.user_id) : (m.to_user_id || m.user_id));
+        await rememberMessage(clientId, {
+          from: customer,
+          userId,
+          text,
+          type: m.type,
+          waId: m.id,
+          at: tsOf(m),
+          direction,
+          history: true,
+          touchWindow: direction === 'in',
+          createDeal: false,
+          countUnread: false,
+          status: historyStatus(m, direction),
+        }, 'history', result);
+      }
+    }
+  }
+}
+
+async function upsertSyncedContact(clientId, { phone, name, userId, at }) {
+  const digits = str(phone, 40).replace(/\D/g, '');
+  const bsuid = cleanUserId(userId);
+  if (!digits && !bsuid) return null;
+  let contact = digits ? await crmStore.findContactByPhone(clientId, digits) : null;
+  if (!contact && bsuid) contact = await crmStore.findContactByUserId(clientId, bsuid);
+  const ts = at || nowIso();
+  const display = str(name, 120);
+  const phoneLabel = digits ? `+${digits}` : null;
+  if (!contact) {
+    contact = {
+      id: uid(), clientId, name: display || phoneLabel || 'Contato WhatsApp',
+      phone: phoneLabel, userId: bsuid, email: null, company: null,
+      tags: [], notes: null, source: 'whatsapp', createdAt: ts, updatedAt: ts, attribution: null,
+    };
+    await crmStore.addContact(clientId, contact);
+    return contact;
+  }
+  let dirty = false;
+  if (bsuid && contact.userId !== bsuid) { contact.userId = bsuid; dirty = true; }
+  if (phoneLabel && !contact.phone) { contact.phone = phoneLabel; dirty = true; }
+  const placeholder = !contact.name || contact.name === contact.phone || contact.name === 'Contato WhatsApp';
+  if (display && placeholder) { contact.name = display; dirty = true; }
+  if (dirty) { contact.updatedAt = nowIso(); await crmStore.saveContact(clientId, contact); }
+  return contact;
+}
+
+async function handleStateSync(clientId, value, result) {
+  const items = (value && (value.state_sync || value.contacts)) || [];
+  for (const item of items) {
+    if (!item || (item.type && item.type !== 'contact')) continue;
+    const action = String(item.action || 'add').toLowerCase();
+    if (action === 'remove' || action === 'delete') { result.ignored += 1; continue; }
+    const c = item.contact || item;
+    const saved = await upsertSyncedContact(clientId, {
+      phone: c.phone_number || c.wa_id || c.phone,
+      name: c.full_name || c.first_name || c.name || (c.profile && c.profile.name),
+      userId: c.user_id || c.wa_user_id,
+      at: item.metadata && item.metadata.timestamp ? tsOf({ timestamp: item.metadata.timestamp }) : null,
+    });
+    if (saved) result.contacts += 1;
+  }
+}
+
+async function markWhatsappDisconnected(clientId, event) {
+  const saved = (await crmStore.getSettings(clientId)) || {};
+  const wa = { ...(saved.whatsapp || {}) };
+  wa.disconnected = true;
+  wa.disconnectedAt = nowIso();
+  wa.disconnectEvent = event;
+  saved.whatsapp = wa;
+  await crmStore.saveSettings(clientId, saved);
+  return wa;
+}
+
+async function handleAccountUpdate(entry, value, result) {
+  const event = String((value && value.event) || '').toUpperCase();
+  if (event !== 'PARTNER_REMOVED' && event !== 'ACCOUNT_OFFBOARDED') return;
+  const info = (value && value.waba_info) || {};
+  const wabaId = info.waba_id || (value && value.waba_id) || (entry && entry.id);
+  const displayPhone = (value && (value.phone_number || (value.metadata && value.metadata.display_phone_number))) || '';
+  const phoneNumberId = (value && (value.phone_number_id || (value.metadata && value.metadata.phone_number_id))) || '';
+  let clientId = phoneNumberId ? await crmStore.clientIdForPhoneNumber(phoneNumberId) : null;
+  if (!clientId) clientId = await crmStore.clientIdForWhatsappAccount({ wabaId, displayPhone });
+  if (!clientId) { result.ignored += 1; return; }
+  await markWhatsappDisconnected(clientId, event);
+  result.disconnected += 1;
+  console.log(`WhatsApp: cliente ${clientId} desconectado (${event}).`);
+}
+
+// Corpo do webhook da Meta. O campo messages segue o caminho de sempre.
+// Coexistência: smb_message_echoes, history, smb_app_state_sync, account_update.
 async function handleWebhook(body) {
-  const result = { messages: 0, statuses: 0, ignored: 0 };
+  const result = { messages: 0, statuses: 0, ignored: 0, echoes: 0, history: 0, contacts: 0, disconnected: 0, historyDeclined: 0, errors: 0 };
   if (!body || body.object !== 'whatsapp_business_account' || !Array.isArray(body.entry)) return result;
   for (const entry of body.entry) {
     for (const change of entry.changes || []) {
       const v = change && change.value;
-      if (!v || !v.metadata) continue;
-      const clientId = await crmStore.clientIdForPhoneNumber(v.metadata.phone_number_id);
-      if (!clientId) { result.ignored += 1; continue; }
-      const names = new Map((v.contacts || []).map((c) => [c.wa_id, c.profile && c.profile.name]));
-      for (const m of v.messages || []) {
-        const item = inboundFromMessage(m, names.get(m.from));
-        if (!item) continue;
-        const r = await receiveInbound(clientId, { ...item, at: item.at || nowIso() });
-        if (r && !r.duplicate) result.messages += 1;
-      }
-      for (const s of v.statuses || []) {
-        if (s && s.id && ['sent', 'delivered', 'read', 'failed'].includes(s.status)) {
-          if (await crmStore.updateMessageStatusByWaId(clientId, s.id, s.status)) result.statuses += 1;
+      if (!v) continue;
+      const field = (change && change.field) || ((v.messages || v.statuses) ? 'messages' : '');
+      try {
+        if (field === 'account_update') {
+          await handleAccountUpdate(entry, v, result);
+          continue;
         }
+        if (!v.metadata || !v.metadata.phone_number_id) { result.ignored += 1; continue; }
+        const clientId = await crmStore.clientIdForPhoneNumber(v.metadata.phone_number_id);
+        if (!clientId) { result.ignored += 1; continue; }
+        if (field === 'smb_message_echoes') {
+          await handleEchoes(clientId, v, result);
+          continue;
+        }
+        if (field === 'history') {
+          await handleHistory(clientId, v, result);
+          continue;
+        }
+        if (field === 'smb_app_state_sync') {
+          await handleStateSync(clientId, v, result);
+          continue;
+        }
+        if (field !== 'messages' && !v.messages && !v.statuses) { result.ignored += 1; continue; }
+        const maps = contactMaps(v.contacts);
+        for (const m of v.messages || []) {
+          const userId = cleanUserId(m && (m.from_user_id || m.user_id || m.bsuid)) || (m && maps.userByPhone.get(String(m.from))) || null;
+          const profileName = (m && maps.names.get(m.from)) || (userId && maps.namesByUser.get(userId)) || null;
+          const item = inboundFromMessage(m, profileName, userId);
+          if (!item) continue;
+          await rememberMessage(clientId, { ...item, at: item.at || nowIso() }, 'messages', result);
+        }
+        for (const s of v.statuses || []) {
+          if (s && s.id && ['sent', 'delivered', 'read', 'failed'].includes(s.status)) {
+            if (await crmStore.updateMessageStatusByWaId(clientId, s.id, s.status)) result.statuses += 1;
+          }
+        }
+      } catch (err) {
+        result.errors += 1;
+        console.error('WhatsApp: campo do webhook falhou:', field, err && err.message);
       }
     }
   }
@@ -190,7 +464,7 @@ async function listConversations(clientId) {
     const s = d && stageById.get(d.stageId);
     return {
       ...c,
-      contact: { id: ct.id, name: ct.name || ct.phone || 'Sem nome', phone: ct.phone || null, tags: ct.tags || [], attribution: ct.attribution || null },
+      contact: { id: ct.id, name: ct.name || ct.phone || 'Sem nome', phone: ct.phone || null, userId: ct.userId || null, tags: ct.tags || [], attribution: ct.attribution || null },
       deal: d ? { id: d.id, stageId: d.stageId, stageName: s ? s.name : null, stageColor: s ? s.color : null, funnelId: d.funnelId } : null,
     };
   });
@@ -286,7 +560,101 @@ async function openForContact(clientId, contactId) {
   return conv;
 }
 
+/* ---------- Embedded Signup (coexistência) ---------- */
+
+function embeddedSignupPublic() {
+  const configId = config.whatsapp.esConfigId;
+  const version = config.whatsapp.apiVersion;
+  if (!configId) return { configured: false, configId: null, appId: null, version };
+  return { configured: true, configId, appId: config.meta.appId || null, version };
+}
+
+function graphVersion() {
+  return config.whatsapp.apiVersion || config.meta.apiVersion || 'v23.0';
+}
+
+// Não registra o número (/register). Coexistência usa o app que já está no celular.
+async function graphCall(method, path, token, body) {
+  const url = `https://graph.facebook.com/${graphVersion()}/${path}`;
+  const res = await fetch(url, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  const err = data && data.error;
+  return { ok: res.ok && !err, status: res.status, data, error: err || null };
+}
+
+function graphFail(step, error, status) {
+  const code = error && error.code;
+  const message = error && error.message ? String(error.message).slice(0, 180) : '';
+  console.warn(`WhatsApp coexistência: ${step} falhou`, code || status || '', message);
+  throw new CrmError(502, 'A Meta não concluiu a conexão. Tente de novo em instantes.');
+}
+
+async function exchangeEmbeddedCode(code) {
+  const params = new URLSearchParams({
+    client_id: config.meta.appId,
+    client_secret: config.meta.appSecret,
+    code: String(code),
+  });
+  const url = `https://graph.facebook.com/${graphVersion()}/oauth/access_token?${params}`;
+  const res = await fetch(url);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.access_token) {
+    const e = data && data.error;
+    console.warn('WhatsApp coexistência: troca do código falhou', (e && e.code) || res.status, e && e.message ? String(e.message).slice(0, 180) : '');
+    throw new CrmError(502, 'A Meta não aceitou o código de conexão. Tente de novo.');
+  }
+  return data.access_token;
+}
+
+async function runSmbSync(phoneNumberId, token, syncType) {
+  const r = await graphCall('POST', `${encodeURIComponent(phoneNumberId)}/smb_app_data`, token, {
+    messaging_product: 'whatsapp',
+    sync_type: syncType,
+  });
+  const requestId = r.data && (r.data.request_id || r.data.requestId) || null;
+  if (!r.ok) {
+    const code = r.error && r.error.code;
+    console.warn(`WhatsApp coexistência: sync ${syncType} falhou`, code || r.status, r.error && r.error.message ? String(r.error.message).slice(0, 180) : '');
+    return { ok: false, syncType, requestId, errorCode: code || r.status || null };
+  }
+  console.log(`WhatsApp coexistência: sync ${syncType} ok${requestId ? ` (${requestId})` : ''}`);
+  return { ok: true, syncType, requestId };
+}
+
+async function completeEmbeddedSignup({ accountId, code, wabaId, phoneNumberId }) {
+  const id = str(accountId, 191);
+  const authCode = str(code, 2048);
+  const waba = str(wabaId, 64).replace(/\D/g, '');
+  const phoneId = str(phoneNumberId, 64).replace(/\D/g, '');
+  if (!id || !authCode || !waba || !phoneId) throw new CrmError(400, 'Faltou a conta, o código ou os IDs da Meta.');
+  const account = await accountsStore.getById(id);
+  if (!account) throw new CrmError(404, 'Cliente não encontrado.');
+  if (!config.meta.appId || !config.meta.appSecret) throw new CrmError(503, 'A conexão com a Meta ainda não foi configurada no servidor.');
+
+  const businessToken = await exchangeEmbeddedCode(authCode);
+  const subscribed = await graphCall('POST', `${encodeURIComponent(waba)}/subscribed_apps`, businessToken, {});
+  if (!subscribed.ok) graphFail('inscrição do app', subscribed.error, subscribed.status);
+
+  let displayPhone = null;
+  const phoneInfo = await graphCall('GET', `${encodeURIComponent(phoneId)}?fields=display_phone_number,verified_name`, businessToken);
+  if (phoneInfo.ok && phoneInfo.data) displayPhone = str(phoneInfo.data.display_phone_number, 40) || null;
+  else console.warn('WhatsApp coexistência: não li o número exibido', phoneInfo.error && phoneInfo.error.code);
+
+  const contacts = await runSmbSync(phoneId, businessToken, 'smb_app_state_sync');
+  const history = await runSmbSync(phoneId, businessToken, 'history');
+  const whatsapp = await crm.saveWhatsappConfig(id, { phoneNumberId: phoneId, wabaId: waba, displayPhone });
+  return { whatsapp, sync: { contacts, history } };
+}
+
 module.exports = {
   verifyChallenge, signatureOk, handleWebhook, receiveInbound, inboundFromMessage,
   listConversations, getConversation, updateConversation, sendMessage, openForContact, isMock,
+  embeddedSignupPublic, completeEmbeddedSignup,
 };

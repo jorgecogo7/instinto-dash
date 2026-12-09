@@ -26,6 +26,19 @@ function isInactiveClient(account) {
   return !!(account && isInactiveStatus(account.status));
 }
 
+// Conta da própria agência (ex.: Instinto Digital). Continua com CRM e
+// conversas, mas não entra em KPI, carteira, NPS, alerta nem sincronização.
+function isInternalClient(account) {
+  if (!account) return false;
+  const v = account.internal;
+  return v === true || v === 1 || v === '1' || v === 'true';
+}
+
+// Quem conta na operação. Pausado continua (só inativo e interno saem).
+function isOperationalClient(account) {
+  return !!(account && !isInactiveClient(account) && !isInternalClient(account));
+}
+
 // null = vazio ou valor que o sistema não reconhece (não reescreve o que está salvo).
 function canonicalStatus(status) {
   const folded = foldStatus(status);
@@ -40,5 +53,7 @@ module.exports = {
   foldStatus,
   isInactiveStatus,
   isInactiveClient,
+  isInternalClient,
+  isOperationalClient,
   canonicalStatus,
 };

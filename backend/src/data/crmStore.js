@@ -121,6 +121,19 @@ async function findContactByPhone(clientId, phone) {
   return hit ? parse(hit.data) : null;
 }
 
+// Identificador da pessoa no WhatsApp quando o telefone não vem (BSUID / user_id).
+// Fica no JSON do contato. Sem isso, uma mensagem sem telefone não teria com quem casar.
+async function findContactByUserId(clientId, userId) {
+  const id = String(userId || '').trim();
+  if (!id) return null;
+  await db.ensureCrmTables();
+  const [rows] = await db.getPool().query(
+    "SELECT data FROM crm_contacts WHERE client_id = ? AND JSON_UNQUOTE(JSON_EXTRACT(data, '$.userId')) = ? LIMIT 1",
+    [need(clientId), id.slice(0, 128)],
+  );
+  return rows.length ? parse(rows[0].data) : null;
+}
+
 async function addContact(clientId, contact) {
   await db.ensureCrmTables();
   await db.getPool().query(
@@ -224,6 +237,23 @@ async function clientIdForPhoneNumber(phoneNumberId) {
   return rows.length ? rows[0].client_id : null;
 }
 
+// Webhook account_update traz o WABA ou o telefone exibido, não o phone_number_id.
+async function clientIdForWhatsappAccount({ wabaId, displayPhone } = {}) {
+  await db.ensureCrmTables();
+  const [rows] = await db.getPool().query('SELECT client_id, data FROM crm_settings');
+  const wantWaba = String(wabaId || '');
+  const wantPhone = String(displayPhone || '').replace(/\D/g, '');
+  for (const row of rows) {
+    const data = parse(row.data);
+    const wa = data && data.whatsapp;
+    if (!wa) continue;
+    if (wantWaba && String(wa.wabaId || '') === wantWaba) return row.client_id;
+    const saved = String(wa.displayPhone || '').replace(/\D/g, '');
+    if (wantPhone && saved && (saved === wantPhone || saved.endsWith(wantPhone) || wantPhone.endsWith(saved))) return row.client_id;
+  }
+  return null;
+}
+
 // Liga o número ao cliente. Recusa se o número já for de outro cliente.
 async function setPhoneNumber(clientId, phoneNumberId) {
   await db.ensureCrmTables();
@@ -249,8 +279,8 @@ async function removeAllForClient(clientId) {
 module.exports = {
   getPipeline, savePipeline, listDeals, getDeal, addDeal, saveDeal, removeDeal, removeAllForClient,
   getSettings, saveSettings, phoneKey,
-  listContacts, getContact, findContactByPhone, addContact, saveContact, removeContact,
+  listContacts, getContact, findContactByPhone, findContactByUserId, addContact, saveContact, removeContact,
   listConversations, getConversation, getConversationByContact, saveConversation,
   listMessages, addMessage, updateMessageStatusByWaId,
-  clientIdForPhoneNumber, setPhoneNumber,
+  clientIdForPhoneNumber, clientIdForWhatsappAccount, setPhoneNumber,
 };

@@ -174,7 +174,7 @@ async function getHealth({ accountId = null, refresh = false } = {}) {
   const key = `integration-health:${accountId || 'all'}`;
   if (!refresh) { const hit = cache.get(key); if (hit) return hit; }
   const all = await accountsStore.getAll();
-  const list = accountId ? all.filter((a) => a.id === accountId) : all.filter((a) => !clientStatus.isInactiveClient(a));
+  const list = accountId ? all.filter((a) => a.id === accountId) : all.filter((a) => clientStatus.isOperationalClient(a));
   const clients = [];
   // 4 por vez, pra não estourar o limite de chamadas da Meta
   for (let i = 0; i < list.length; i += 4) {
