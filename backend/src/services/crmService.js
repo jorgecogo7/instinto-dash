@@ -109,8 +109,13 @@ async function getSettings(clientId) {
 // conta (phone_number_id, WABA) são internos da agência.
 function whatsappView(settings, role) {
   const wa = settings.whatsapp || {};
-  const out = { connected: !!wa.phoneNumberId, displayPhone: wa.displayPhone || null };
-  if (role === 'admin') { out.phoneNumberId = wa.phoneNumberId || null; out.wabaId = wa.wabaId || null; }
+  const disconnected = !!wa.disconnected;
+  const out = { connected: !!wa.phoneNumberId && !disconnected, displayPhone: wa.displayPhone || null, disconnected };
+  if (role === 'admin') {
+    out.phoneNumberId = wa.phoneNumberId || null;
+    out.wabaId = wa.wabaId || null;
+    if (disconnected && wa.disconnectEvent) out.disconnectEvent = wa.disconnectEvent;
+  }
   return out;
 }
 

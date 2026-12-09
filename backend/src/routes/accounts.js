@@ -25,6 +25,7 @@ const EDITABLE_FIELDS = [
   'activeCreativesOnly',
   'activeKeywordsOnly',
   'agency',
+  'internal',
 ];
 
 // Modelo do painel de anúncios do cliente: quais plataformas aparecem.
@@ -60,7 +61,16 @@ function presentAccount(a) {
   // compara com "inativo" (seletor, aba Desativados, login do cliente).
   const canonStatus = clientStatus.canonicalStatus(copy.status);
   if (canonStatus) copy.status = canonStatus;
+  copy.internal = clientStatus.isInternalClient(a);
   return copy;
+}
+
+// undefined = o campo não veio (no PATCH, não mexe no que está salvo).
+function readInternal(value) {
+  if (value === undefined) return undefined;
+  if (value === true || value === 1 || value === '1' || value === 'true') return true;
+  if (value === false || value === 0 || value === '0' || value === 'false' || value === null || value === '') return false;
+  return null;
 }
 
 function sanitizeString(value, maxLength) {
@@ -113,6 +123,8 @@ router.get('/:id/integration-health', async (req, res) => {
 router.post('/', async (req, res) => {
   const name = sanitizeString(req.body.name, 120);
   if (!name) return res.status(400).json({ error: 'Campo "name" é obrigatório (até 120 caracteres).' });
+  const internalFlag = readInternal(req.body.internal);
+  if (internalFlag === null) return res.status(400).json({ error: 'Valor inválido para "interno". Use sim ou não.' });
 
   const contractValue = Number(req.body.contractValue);
   const dailyBudget = Number(req.body.dailyBudget);
@@ -138,6 +150,7 @@ router.post('/', async (req, res) => {
       instagram: sanitizeString(req.body.instagram, 60),
       drive: sanitizeString(req.body.drive, 300),
       agency: sanitizeAgency(req.body.agency) || 'instinto',
+      internal: internalFlag === true,
       // Token aleatório usado no link de compartilhamento (visualização do
       // cliente, sem login nenhum). 24 bytes ~= impossível de adivinhar.
       shareToken: crypto.randomBytes(24).toString('base64url'),
@@ -187,6 +200,11 @@ router.patch('/:id', async (req, res) => {
     const v = clientStatus.canonicalStatus(changes.status);
     if (!v) return res.status(400).json({ error: 'Status inválido. Use onboarding, ativo, pausado ou inativo.' });
     changes.status = v;
+  }
+  if (changes.internal !== undefined) {
+    const v = readInternal(changes.internal);
+    if (v === null) return res.status(400).json({ error: 'Valor inválido para "interno". Use sim ou não.' });
+    changes.internal = v;
   }
   if (Object.keys(changes).length === 0) {
     return res.status(400).json({ error: 'Nenhum campo válido para atualizar.' });

@@ -21,7 +21,7 @@ async function syncAllAccounts() {
   const results = [];
 
   for (const account of await accountsStore.getAll()) {
-    if (clientStatus.isInactiveClient(account)) continue;
+    if (!clientStatus.isOperationalClient(account)) continue;
     const entry = { accountId: account.id, meta: null, google: null, errors: [] };
 
     // Contas com "Ativar sync" (a cada 3h) são tratadas por lib/metaSync.js.

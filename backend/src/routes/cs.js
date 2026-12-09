@@ -14,7 +14,7 @@ const fail = (res, err, fallback) => {
 
 router.get('/nps', async (req, res) => {
   try {
-    const accounts = (await accountsStore.getAll()).filter((a) => !clientStatus.isInactiveClient(a));
+    const accounts = (await accountsStore.getAll()).filter((a) => clientStatus.isOperationalClient(a));
     res.json(await nps.overview(accounts.map((a) => a.id)));
   } catch (err) { fail(res, err, 'Não foi possível carregar o NPS agora.'); }
 });

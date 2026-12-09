@@ -22,6 +22,18 @@ function securityHeaders(req, res, next) {
   res.setHeader('X-Frame-Options', 'DENY'); // impede a API ser carregada dentro de um <iframe> de outro site
   res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains'); // força HTTPS em visitas futuras
   res.setHeader('Referrer-Policy', 'no-referrer');
+  // A API em si não carrega o painel. Se alguma resposta HTML passar por aqui,
+  // o Embedded Signup (botão de coexistência) precisa do SDK e do quadro do Facebook.
+  res.setHeader('Content-Security-Policy', [
+    "default-src 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+    "script-src 'unsafe-inline' https://connect.facebook.net",
+    "style-src 'unsafe-inline'",
+    "img-src data: https:",
+    "connect-src https://www.facebook.com https://web.facebook.com https://graph.facebook.com https://*.facebook.com",
+    "frame-src https://www.facebook.com https://web.facebook.com https://*.facebook.com",
+  ].join('; '));
   next();
 }
 

@@ -24,7 +24,7 @@ module.exports = {
     appId: process.env.META_APP_ID || '',
     appSecret: process.env.META_APP_SECRET || '',
     systemUserToken: process.env.META_SYSTEM_USER_TOKEN || '',
-    apiVersion: process.env.META_API_VERSION || 'v21.0',
+    apiVersion: process.env.META_API_VERSION || 'v23.0',
   },
 
   google: {
@@ -62,7 +62,9 @@ module.exports = {
     token: process.env.WHATSAPP_TOKEN || '',
     verifyToken: process.env.WHATSAPP_VERIFY_TOKEN || '',
     appSecret: process.env.WHATSAPP_APP_SECRET || process.env.META_APP_SECRET || '',
-    apiVersion: process.env.WHATSAPP_API_VERSION || process.env.META_API_VERSION || 'v21.0',
+    apiVersion: process.env.WHATSAPP_API_VERSION || process.env.META_API_VERSION || 'v23.0',
+    // ID da configuração do Embedded Signup. Não é segredo (o painel precisa dele).
+    esConfigId: process.env.WHATSAPP_ES_CONFIG_ID || '',
   },
 
   // Módulo Campanhas (criar campanhas na Meta/Google a partir do sistema).

@@ -121,7 +121,7 @@ function ctrDropAlert(platform, imprByDate, clicksByDate) {
  * Usa só o que está salvo no cadastro (e os erros da verificação desta rodada).
  */
 function integrationAlerts(account, errors = [], realMeta = false) {
-  if (account.status === 'pausado' || clientStatus.isInactiveClient(account)) return [];
+  if (account.status === 'pausado' || !clientStatus.isOperationalClient(account)) return [];
   const out = [];
   const meta = account.meta || {}, google = account.google || {}, ig = account.instagramApi || {};
   const metaErr = errors.find((e) => e.platform === 'meta');
@@ -272,7 +272,7 @@ async function checkMeta(account) {
 }
 
 function deliveryAlerts(platform, account, streak, activeCampaigns, others) {
-  if (account.status === 'pausado' || account.status === 'inativo') return [];
+  if (account.status === 'pausado' || !clientStatus.isOperationalClient(account)) return [];
   const why = others.some((a) => a.type === 'rejected') ? ' Provável causa: anúncios reprovados.'
     : others.some((a) => a.type === 'status' || a.type === 'billing') ? ' Provável causa: pagamento/status da conta.'
     : others.some((a) => a.type === 'balance' && a.severity === 'critical') ? ' Provável causa: saldo.'
@@ -424,12 +424,12 @@ async function checkAccount(account, idx = 0, previous = null) {
 }
 
 function wantsIntegration(account) {
-  if (account.status === 'pausado' || clientStatus.isInactiveClient(account)) return false;
+  if (account.status === 'pausado' || !clientStatus.isOperationalClient(account)) return false;
   return !!(account.meta?.adAccountId || account.google?.customerId || account.instagramApi?.status === 'error');
 }
 function shouldCheck(account) {
   // Cliente que saiu da carteira não gera alerta novo. O histórico fica gravado.
-  if (clientStatus.isInactiveClient(account)) return false;
+  if (!clientStatus.isOperationalClient(account)) return false;
   return account.meta?.status === 'connected' || account.google?.status === 'connected' || wantsIntegration(account);
 }
 

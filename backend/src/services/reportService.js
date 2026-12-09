@@ -312,7 +312,7 @@ async function runDue() {
   const accounts = await accountsStore.getAll();
   const out = [];
   for (const account of accounts) {
-    if (clientStatus.isInactiveClient(account)) continue;
+    if (!clientStatus.isOperationalClient(account)) continue;
     const schedule = normalizeSchedule(account.reportSchedule);
     if (!schedule.enabled) continue;
     const range = dueRange(schedule, today);

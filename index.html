@@ -242,6 +242,15 @@
   .client-item.active{ background: color-mix(in srgb, var(--flame) 12%, transparent); }
   .client-item-name{ display:flex; align-items:center; gap:10px; color:var(--text); min-width:0; }
   .client-item-name span{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .client-internal-tag{
+    flex:0 0 auto; overflow:visible; text-overflow:clip;
+    font-size:10px; font-weight:700; letter-spacing:.04em; text-transform:uppercase;
+    color:var(--text-dim); border:1px solid color-mix(in srgb, var(--text-dim) 45%, transparent);
+    border-radius:999px; padding:1px 6px; line-height:1.4;
+  }
+  .cw-es{ display:flex; flex-direction:column; gap:8px; margin:0 0 14px; }
+  .cw-es .btn-add{ width:100%; justify-content:center; }
+  .cw-es .footnote{ border:none; padding:0; margin:0; }
   .client-avatar{
     width:30px; height:30px; border-radius:9px;
     background: color-mix(in srgb, var(--g, var(--green)) 16%, transparent);
@@ -3461,7 +3470,11 @@
           <button type="button" class="modal-close" onclick="ccCloseModal('ccWaModal')">✕</button>
         </div>
         <div id="ccWaError" class="modal-error" style="display:none;"></div>
-        <p class="footnote" style="border:none; padding:0; margin:0 0 12px;">API oficial da Meta (WhatsApp Cloud API). Copie os IDs do número no WhatsApp Manager. O token fica só no servidor (variável WHATSAPP_TOKEN no hPanel), nunca aqui. O cliente vê só se está conectado e o número.</p>
+        <p class="footnote" style="border:none; padding:0; margin:0 0 12px;">API oficial da Meta (WhatsApp Cloud API). Copie os IDs do número no WhatsApp Manager, ou conecte o app do celular (coexistência). O token fica só no servidor (variável WHATSAPP_TOKEN no hPanel), nunca aqui. O cliente vê só se está conectado e o número.</p>
+        <div class="cw-es">
+          <button type="button" class="btn-add" id="cwEsBtn" onclick="ccConnectWaCoex()">Conectar WhatsApp (coexistência)</button>
+          <p class="footnote" id="cwEsStatus"></p>
+        </div>
         <form onsubmit="ccSaveWa(event)">
           <div class="modal-row">
             <div><label class="modal-label">ID do número (phone_number_id)</label><input class="modal-input" id="cwPhoneId" inputmode="numeric" maxlength="40"></div>
@@ -3472,7 +3485,7 @@
           <div class="cc-answers" style="margin-top:12px;">
             <div><span>URL do webhook (no app da Meta)</span><code id="cwHook"></code></div>
             <div><span>Token de verificação</span>o valor de WHATSAPP_VERIFY_TOKEN</div>
-            <div><span>Campo assinado</span>messages</div>
+            <div><span>Campos do webhook</span>messages, smb_message_echoes, history, smb_app_state_sync, account_update</div>
           </div>
           <div class="modal-actions" style="justify-content:space-between;">
             <button type="button" class="btn-cancel cc-danger" onclick="ccDisconnectWa()">Desconectar</button>
@@ -4284,6 +4297,11 @@
             <option value="inativo">Inativo</option>
           </select>
 
+          <label class="modal-label" style="display:flex; align-items:center; gap:8px; margin-top:10px;">
+            <input type="checkbox" id="ecInternal"> Cliente interno
+          </label>
+          <p class="footnote" style="border:none; padding:0; margin:0 0 8px;">Conta da própria agência. Continua com CRM e conversas, mas fica de fora dos números, da carteira, do NPS, dos alertas e da sincronização.</p>
+
           <label class="modal-label">Site</label>
           <input class="modal-input" id="ecSite" placeholder="exemplo.com.br">
 
@@ -4511,12 +4529,14 @@
 
   function sidebarClientRow(c, active){
     const row = document.createElement('div');
-    row.className = 'client-item' + (active ? ' active' : '');
+    const internal = isInternalClient(c);
+    row.className = 'client-item' + (internal ? ' client-internal' : '') + (active ? ' active' : '');
     row.onclick = () => openClientDetail(c.id);
     row.innerHTML = `
       <div class="client-item-name">
         <div class="client-avatar">${escapeHtml(initials(c.name))}</div>
         <span>${escapeHtml(c.name)}</span>
+        ${internal ? '<span class="client-internal-tag">Interno</span>' : ''}
       </div>
       <div class="client-dots">
         <span style="background:${dotColor(c.meta)}" title="Meta ${statusLabel(c.meta)}"></span>
@@ -4626,8 +4646,8 @@
   // Badge no menu Conexões e aviso na tela Hoje: quantos clientes têm pendência de integração.
   function ihOperational(c){
     const a = rawAccountsById[c.id];
-    if (a) return !isInactiveClient(a);
-    return !isInactiveClient({ status: c.status });
+    if (a) return !isOutOfOperation(a);
+    return !isOutOfOperation({ status: c.status });
   }
   function ihRenderPendingEverywhere(){
     const bad = (IH.all && IH.all.clients || []).filter(c => c.level === 'bad' && ihOperational(c));
@@ -5690,7 +5710,7 @@
     if (!el) return;
     const all = (rptData.reports || []).filter(r => {
       const a = rawAccountsById[r.clientId];
-      return !a || !isInactiveClient(a);
+      return !a || !isOutOfOperation(a);
     });
     const counts = { pending: all.filter(r => r.status !== 'sent').length, sent: all.filter(r => r.status === 'sent').length, all: all.length };
     document.getElementById('rptChips').innerHTML = [['pending', 'Prontos pra enviar'], ['sent', 'Enviados'], ['all', 'Todos']]
@@ -6578,7 +6598,7 @@
   }
   function sbSyncGroupCounts(){
     document.querySelectorAll('.nav-group').forEach(g => {
-      const n = [...g.querySelectorAll('.nav-item, .client-item')].filter(sbItemAvailable).length;
+      const n = [...g.querySelectorAll('.nav-item, .client-item')].filter(el => sbItemAvailable(el) && !el.classList.contains('client-internal')).length;
       const c = g.querySelector('.nav-group-count');
       if (c) c.textContent = String(n);
     });
@@ -6778,9 +6798,13 @@
   function renderWsMenu(q){
     const norm = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const list = ovActiveAccounts().filter(a => !q || norm(a.name).includes(norm(q)));
+    const internals = Object.values(rawAccountsById).filter(a => isInternalClient(a) && !isInactiveClient(a) && clientAgency(a) === 'instinto' && (!q || norm(a.name).includes(norm(q))))
+      .sort((a, b) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
     const agencyRow = `<div class="ws-item${WS === 'agency' ? ' active' : ''}" onclick="setWorkspace('agency')"><span class="ws-ico sm">🏢</span><span>Instinto Digital (Agência)</span></div><div class="ws-sep">Clientes</div>`;
-    const rows = list.map(a => { const r = alertsFor(a.id); const op = r ? openAlerts(r) : []; const dot = op.length ? `<span class="ws-dot${op.some(x => x.severity === 'critical') ? '' : ' warn'}" title="${op.length} alerta(s)"></span>` : ''; return `<div class="ws-item${WS === a.id ? ' active' : ''}" onclick="setWorkspace('${a.id}')"><span class="ws-ico sm">${escapeHtml(initials(a.name))}</span><span>${escapeHtml(a.name)}</span>${dot}</div>`; }).join('');
-    document.getElementById('wsList').innerHTML = agencyRow + (rows || '<div class="ws-empty">Nenhum cliente encontrado.</div>');
+    const row = (a) => { const r = alertsFor(a.id); const op = r ? openAlerts(r) : []; const dot = op.length ? `<span class="ws-dot${op.some(x => x.severity === 'critical') ? '' : ' warn'}" title="${op.length} alerta(s)"></span>` : ''; const tag = isInternalClient(a) ? '<span class="client-internal-tag">Interno</span>' : ''; return `<div class="ws-item${WS === a.id ? ' active' : ''}" onclick="setWorkspace('${a.id}')"><span class="ws-ico sm">${escapeHtml(initials(a.name))}</span><span>${escapeHtml(a.name)}</span>${tag}${dot}</div>`; };
+    const rows = list.map(row).join('');
+    const internalBlock = internals.length ? `<div class="ws-sep">Interno</div>${internals.map(row).join('')}` : '';
+    document.getElementById('wsList').innerHTML = agencyRow + (rows || (internalBlock ? '' : '<div class="ws-empty">Nenhum cliente encontrado.</div>')) + internalBlock;
   }
 
   // Só a parte visual do menu (usado também quando um cliente é aberto por outro caminho).
@@ -7104,8 +7128,16 @@
     const s = String((a && a.status) || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     return s === 'inativo' || s === 'inativa' || s === 'desativado' || s === 'desativada';
   }
+  function isInternalClient(a){
+    if (!a) return false;
+    const v = a.internal;
+    return v === true || v === 1 || v === '1' || v === 'true';
+  }
+  function isOutOfOperation(a){
+    return isInactiveClient(a) || isInternalClient(a);
+  }
   function ovActiveAccounts(){
-    return Object.values(rawAccountsById).filter(a => !isInactiveClient(a) && clientAgency(a) === 'instinto')
+    return Object.values(rawAccountsById).filter(a => !isOutOfOperation(a) && clientAgency(a) === 'instinto')
       .sort((a, b) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
   }
   // Seleção guardada só neste navegador (null = todos os clientes).
@@ -7442,7 +7474,7 @@
     // NPS
     const el = document.getElementById('csNps');
     if (csNpsData && csNpsData.error) { el.innerHTML = `<div class="footnote" style="border:none;">⚠ ${escapeHtml(csNpsData.error)}</div>`; return; }
-    const names = Object.fromEntries(Object.values(rawAccountsById).filter(a => !isInactiveClient(a)).map(a => [a.id, a.name]));
+    const names = Object.fromEntries(Object.values(rawAccountsById).filter(a => !isOutOfOperation(a)).map(a => [a.id, a.name]));
     const all = Object.values((nd && nd.clients) || {}).flat().filter(x => names[x.clientId]).sort((a, b) => String(b.date).localeCompare(String(a.date)));
     if (!all.length) { el.innerHTML = '<div class="footnote" style="border:none; padding:4px 0;">Nenhuma nota registrada ainda. Pergunte ao cliente "De 0 a 10, quanto você indicaria a Instinto Digital para um amigo?" e registre a resposta em "+ Registrar NPS".</div>'; return; }
     el.innerHTML = `<div class="cc-qual" style="margin-bottom:12px;"><div><b>${nd.nps}</b><span>NPS</span></div><div><b style="color:var(--green)">${nd.promoters}</b><span>Promotores (9-10)</span></div><div><b>${nd.passives}</b><span>Neutros (7-8)</span></div><div><b style="color:var(--red)">${nd.detractors}</b><span>Detratores (0-6)</span></div></div>
@@ -7495,7 +7527,7 @@
       const data = await res.json();
       const rows = (data.clients || []).filter(c => {
         const a = rawAccountsById[c.clientId];
-        return (!a || !isInactiveClient(a)) && (c.newLeads || c.overdueTasks || c.dueTodayTasks);
+        return (!a || !isOutOfOperation(a)) && (c.newLeads || c.overdueTasks || c.dueTodayTasks);
       })
         .sort((a, b) => (b.overdueTasks - a.overdueTasks) || (b.newLeads - a.newLeads));
       if (!rows.length) { el.innerHTML = '<div class="hj-al-box ok">✓ CRM em dia: nenhum lead novo esperando e nenhum follow-up atrasado</div>'; return; }
@@ -8234,7 +8266,7 @@
 
   /* ---------- Seletores de cliente real (Meta Ads / Google Ads) ---------- */
   function populateClientSelectors(){
-    const accounts = Object.values(rawAccountsById).filter(a => !isInactiveClient(a));
+    const accounts = Object.values(rawAccountsById).filter(a => !isOutOfOperation(a));
     const instinto = accounts.filter(a => clientAgency(a) === 'instinto');
     const trafegar = accounts.filter(a => clientAgency(a) === 'trafegar-media');
     const opt = a => `<option value="${escapeAttr(a.id)}">${escapeHtml(a.name)}</option>`;
@@ -8593,6 +8625,7 @@
         </div>
         <div class="client-card-foot">
           ${statusChip(c.status)}
+          ${c.internal ? '<span class="client-internal-tag">Interno</span>' : ''}
           <div class="owner-dot" title="Responsável">${escapeHtml(c.owner)}</div>
           ${isInactiveClient(c) ? `<button type="button" class="btn-reactivate" onclick="event.stopPropagation(); reactivateClient('${c.id}')">Reativar</button>` : ''}
         </div>
@@ -8628,13 +8661,15 @@
     const query = (document.getElementById('clientSearch')?.value || '').trim().toLowerCase();
     const agencyClients = clientsMgmt.filter(c => clientAgency(c) === CLIENTS_AGENCY);
     const statusDef = CLIENTS_STATUS_FILTERS[CLIENTS_STATUS_FILTER] || CLIENTS_STATUS_FILTERS.ativos;
-    const statusPool = agencyClients.filter(c => statusDef.match(c.status));
+    const statusPool = (CLIENTS_STATUS_FILTER === 'desativados' || CLIENTS_STATUS_FILTER === 'todos'
+      ? agencyClients
+      : agencyClients.filter(c => !isInternalClient(c))).filter(c => statusDef.match(c.status));
     const filtered = statusPool.filter(c =>
       c.name.toLowerCase().includes(query) || c.niche.toLowerCase().includes(query)
     );
-    const kpiBase = agencyClients.filter(c => !isInactiveClient(c));
-    const countAtivos = agencyClients.filter(c => c.status === 'ativo' || c.status === 'onboarding').length;
-    const countPausados = agencyClients.filter(c => c.status === 'pausado').length;
+    const kpiBase = agencyClients.filter(c => !isOutOfOperation(c));
+    const countAtivos = kpiBase.filter(c => c.status === 'ativo' || c.status === 'onboarding').length;
+    const countPausados = kpiBase.filter(c => c.status === 'pausado').length;
     const countDesativados = agencyClients.filter(c => isInactiveClient(c)).length;
     const setCount = (id, n) => { const el = document.getElementById(id); if (el) el.textContent = n; };
     setCount('countFilterAtivos', countAtivos);
@@ -8653,7 +8688,7 @@
       const igCell = c.ig ? `<a class="link-chip ig" href="#" onclick="return false;">${escapeHtml(c.ig)}</a>` : `<span class="link-empty">— sem Instagram</span>`;
       const driveCell = c.drive ? `<a class="link-chip drive" href="#" onclick="return false;">📁 Abrir pasta</a>` : `<span class="link-empty">— não criada</span>`;
       tr.innerHTML = `
-        <td><div class="client-cell-name" style="cursor:pointer;" onclick="openClientDetail('${c.id}')"><div class="client-cell-avatar">${escapeHtml(initials(c.name))}</div>${escapeHtml(c.name)}</div></td>
+        <td><div class="client-cell-name" style="cursor:pointer;" onclick="openClientDetail('${c.id}')"><div class="client-cell-avatar">${escapeHtml(initials(c.name))}</div>${escapeHtml(c.name)}${c.internal ? ' <span class="client-internal-tag">Interno</span>' : ''}</div></td>
         <td>${brl(c.contract)}/mês</td>
         <td>${c.start}</td>
         <td><span class="niche-tag">${escapeHtml(c.niche)}</span></td>
@@ -8698,8 +8733,8 @@
     document.getElementById('totalContract').textContent = `${brl(totalContract)}/mês`;
     document.getElementById('totalDaily').textContent = `${brl(totalDaily)}/dia`;
 
-    document.getElementById('sumActive').textContent = agencyClients.filter(c => c.status === 'ativo').length;
-    document.getElementById('sumOnboarding').textContent = agencyClients.filter(c => c.status === 'onboarding').length;
+    document.getElementById('sumActive').textContent = kpiBase.filter(c => c.status === 'ativo').length;
+    document.getElementById('sumOnboarding').textContent = kpiBase.filter(c => c.status === 'onboarding').length;
     document.getElementById('sumContract').textContent = `${brl(kpiBase.reduce((s,c)=>s+c.contract,0))}/mês`;
     document.getElementById('sumDaily').textContent = `${brl(kpiBase.reduce((s,c)=>s+c.daily,0))}/dia`;
     renderPixAlerts();
@@ -8790,11 +8825,11 @@
       site: a.site, ig: a.instagram, drive: !!a.drive,
       status: a.status || 'onboarding', owner: a.owner || 'JC',
       payment: a.payment || 'cartao', pixBalance: a.pixBalance ?? null,
-      agency: clientAgency(a),
+      agency: clientAgency(a), internal: isInternalClient(a),
     };
   }
   function toConnShape(a){
-    return { id: a.id, name: a.name, status: a.status, meta: apiStatusToUi(a.meta?.status), google: apiStatusToUi(a.google?.status), ig: apiStatusToUi(a.instagramApi?.status), agency: clientAgency(a) };
+    return { id: a.id, name: a.name, status: a.status, meta: apiStatusToUi(a.meta?.status), google: apiStatusToUi(a.google?.status), ig: apiStatusToUi(a.instagramApi?.status), agency: clientAgency(a), internal: isInternalClient(a) };
   }
 
   async function loadClientsFromBackend(){
@@ -8867,7 +8902,7 @@
     const alerts = allContracts.filter(c => {
       if (c.status !== 'vencendo' && c.status !== 'vencido') return false;
       const a = rawAccountsById[c.accountId];
-      return !a || !isInactiveClient(a);
+      return !a || !isOutOfOperation(a);
     });
     if (!alerts.length) { banner.style.display = 'none'; return; }
     const hasVencido = alerts.some(c => c.status === 'vencido');
@@ -9308,6 +9343,8 @@
     document.getElementById('ecPayment').value = account.payment === 'pix' ? 'pix' : 'cartao';
     document.getElementById('ecPixBalance').value = account.pixBalance ?? '';
     document.getElementById('ecStatus').value = isInactiveClient(account) ? 'inativo' : (account.status || 'onboarding');
+    const ecInternal = document.getElementById('ecInternal');
+    if (ecInternal) ecInternal.checked = isInternalClient(account);
     document.getElementById('ecSite').value = account.site || '';
     document.getElementById('ecInstagram').value = account.instagram || '';
     document.getElementById('ecDrive').value = account.drive || '';
@@ -9345,6 +9382,7 @@
       payment: document.getElementById('ecPayment').value,
       pixBalance: isPix ? (Number(document.getElementById('ecPixBalance').value) || 0) : null,
       status: document.getElementById('ecStatus').value,
+      internal: !!(document.getElementById('ecInternal') && document.getElementById('ecInternal').checked),
       site: document.getElementById('ecSite').value.trim() || null,
       instagram: document.getElementById('ecInstagram').value.trim() || null,
       drive: document.getElementById('ecDrive').value.trim() || null,
@@ -11992,7 +12030,7 @@
   // Alerta antigo de cliente que saiu da carteira continua no banco, mas não aparece.
   function alertRecVisible(rec){
     const a = rawAccountsById[rec && rec.clientId];
-    return !a || !isInactiveClient(a);
+    return !a || !isOutOfOperation(a);
   }
   function visibleAlertClients(){
     return (ALERTS && ALERTS.clients || []).filter(alertRecVisible);
@@ -12173,7 +12211,7 @@
     const el = document.getElementById('cdAlertBanner');
     if (!el) return;
     const account = rawAccountsById[currentClientId];
-    if (account && isInactiveClient(account)) { el.innerHTML = ''; return; }
+    if (account && isOutOfOperation(account)) { el.innerHTML = ''; return; }
     const rec = (CLIENT_MODE || PUBLIC_TOKEN) ? null : alertsFor(currentClientId);
     const items = rec ? openAlerts(rec) : [];
     if (!items.length) { el.innerHTML = ''; return; }
@@ -15119,6 +15157,7 @@
     const wa = ccState.whatsapp || {};
     let msg = '';
     if (ccState.mock) msg = '🧪 Modo de teste: nenhuma mensagem sai de verdade e as conversas são de exemplo.';
+    else if (wa.disconnected) msg = 'O WhatsApp foi desconectado na Meta (o app do celular saiu da coexistência). Conecte de novo.';
     else if (!wa.connected) msg = CLIENT_MODE ? 'O WhatsApp ainda não está conectado. Fale com a Instinto Digital para ligar o seu número.' : 'O WhatsApp deste cliente ainda não está conectado. Toque em "⚙ WhatsApp" para ligar o número.';
     else if (wa.displayPhone) msg = `✅ WhatsApp conectado: ${wa.displayPhone}`;
     el.style.display = msg ? 'block' : 'none';
@@ -15142,7 +15181,7 @@
       if (stage && (!c.deal || c.deal.stageId !== stage)) return false;
       if (unread && !c.unread) return false;
       if (!q) return true;
-      const hay = [c.contact.name, c.contact.phone, c.lastText, c.assignee, ...(c.contact.tags || [])].join(' ').toLowerCase();
+      const hay = [c.contact.name, c.contact.phone, c.contact.userId, c.lastText, c.assignee, ...(c.contact.tags || [])].join(' ').toLowerCase();
       return hay.includes(q) || (qd.length >= 3 && String(c.contact.phone || '').replace(/\D/g, '').includes(qd));
     }).sort((a, b) => String(b.lastAt || '').localeCompare(String(a.lastAt || '')));
   }
@@ -15224,7 +15263,7 @@
     document.getElementById('ccChatHead').innerHTML = `
       <button type="button" class="btn-cancel cc-back" onclick="ccCloseChat()" aria-label="Voltar">←</button>
       <span class="cc-av">${escapeHtml(ccInitials(ct.name))}</span>
-      <div class="cc-chat-who"><b>${escapeHtml(ct.name || ct.phone || 'Sem nome')}</b><span>${escapeHtml(ct.phone || '')} ${ccStageChip(st)}</span>${ct.origin ? `<div class="cc-origin-line">${ccOriginInline(ct.origin)}</div>` : ''}</div>
+      <div class="cc-chat-who"><b>${escapeHtml(ct.name || ct.phone || 'Sem nome')}</b><span>${escapeHtml(ct.phone || (ct.userId ? `ID ${ct.userId}` : ''))} ${ccStageChip(st)}</span>${ct.origin ? `<div class="cc-origin-line">${ccOriginInline(ct.origin)}</div>` : ''}</div>
       <div class="cc-chat-actions">
         <select class="modal-input" onchange="ccAssign(this.value)" aria-label="Responsável">
           <option value="">Sem responsável</option>
@@ -15248,6 +15287,7 @@
     const wa = ccState.whatsapp || {};
     let block = '';
     if (!ccState.mock && !wa.connected) block = 'O WhatsApp não está conectado, então não dá para responder por aqui ainda.';
+    else if (!ccState.mock && data.contact && !data.contact.phone) block = 'Este contato ainda não tem telefone (só o identificador da Meta). Dá para ler a conversa, mas não para responder por aqui.';
     else if (!ccState.mock && !data.windowOpen) block = 'Já passaram 24h desde a última mensagem do contato. Pela regra da Meta, só dá para responder depois que ele escrever de novo (ou com um modelo aprovado).';
     win.style.display = block ? 'block' : 'none';
     win.textContent = block;
@@ -15301,6 +15341,130 @@
   }
 
   /* WhatsApp do cliente (só a agência) */
+  const ccEs = { configured: false, configId: '', appId: '', version: 'v23.0', wabaId: '', phoneNumberId: '', event: '', error: '' };
+  function ccEsStatus(msg){
+    const el = document.getElementById('cwEsStatus');
+    if (el) el.textContent = msg || '';
+  }
+  (function ccWatchEmbeddedSignup(){
+    window.addEventListener('message', (event) => {
+      const origin = String(event.origin || '');
+      if (!/^https:\/\/([a-z0-9-]+\.)*facebook\.com$/i.test(origin)) return;
+      let data = event.data;
+      if (typeof data === 'string') { try { data = JSON.parse(data); } catch (e) { return; } }
+      if (!data || data.type !== 'WA_EMBEDDED_SIGNUP') return;
+      const ev = String(data.event || '');
+      if (ev === 'FINISH' || ev === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING') {
+        const info = data.data || {};
+        ccEs.wabaId = String(info.waba_id || info.wabaId || '');
+        ccEs.phoneNumberId = String(info.phone_number_id || info.phoneNumberId || '');
+        ccEs.event = ev;
+        ccEs.error = '';
+      } else if (ev === 'CANCEL') {
+        ccEs.event = 'CANCEL';
+      } else if (ev === 'ERROR') {
+        ccEs.event = 'ERROR';
+        ccEs.error = (data.data && (data.data.error_message || data.data.error)) || 'A Meta recusou a conexão.';
+      }
+    });
+  })();
+  function ccLoadFacebookSdk(appId, version){
+    if (window.FB && window.FB.login) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const prev = window.fbAsyncInit;
+      window.fbAsyncInit = function(){
+        if (typeof prev === 'function') prev();
+        FB.init({ appId, cookie: false, xfbml: false, version: version || 'v23.0' });
+        resolve();
+      };
+      if (document.getElementById('facebook-jssdk')) {
+        const wait = setInterval(() => {
+          if (window.FB && window.FB.login) { clearInterval(wait); resolve(); }
+        }, 50);
+        setTimeout(() => { clearInterval(wait); reject(new Error('O Facebook demorou para carregar. Tente de novo.')); }, 8000);
+        return;
+      }
+      const s = document.createElement('script');
+      s.id = 'facebook-jssdk';
+      s.async = true;
+      s.src = 'https://connect.facebook.net/pt_BR/sdk.js';
+      s.onerror = () => reject(new Error('Não consegui carregar o Facebook. Confira sua conexão e tente de novo.'));
+      document.head.appendChild(s);
+    });
+  }
+  async function ccRefreshEsConfig(){
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/whatsapp/embedded-signup`);
+      const data = await res.json();
+      ccEs.configured = !!data.configured;
+      ccEs.configId = data.configId || '';
+      ccEs.appId = data.appId || '';
+      ccEs.version = data.version || 'v23.0';
+    } catch (e) {
+      ccEs.configured = false;
+    }
+    ccEsStatus(ccEs.configured ? '' : 'configuração pendente');
+    return ccEs.configured;
+  }
+  async function ccWaitEsIds(){
+    for (let i = 0; i < 20; i++) {
+      if (ccEs.wabaId && ccEs.phoneNumberId) return true;
+      await new Promise(r => setTimeout(r, 150));
+    }
+    return !!(ccEs.wabaId && ccEs.phoneNumberId);
+  }
+  async function ccConnectWaCoex(){
+    const btn = document.getElementById('cwEsBtn');
+    if (!(await ccRefreshEsConfig())) { ccEsStatus('configuração pendente'); return; }
+    if (!ccEs.appId) { ccEsStatus('configuração pendente'); return; }
+    const accountId = (typeof WS === 'string' && WS && WS !== 'agency') ? WS : currentClientId;
+    if (!accountId) { ccEsStatus('Abra o cliente antes de conectar.'); return; }
+    ccEs.wabaId = ''; ccEs.phoneNumberId = ''; ccEs.event = ''; ccEs.error = '';
+    if (btn) btn.disabled = true;
+    ccEsStatus('Abrindo a conexão com o Facebook…');
+    try {
+      await ccLoadFacebookSdk(ccEs.appId, ccEs.version);
+      await new Promise((resolve) => {
+        FB.login((response) => resolve(response), {
+          config_id: ccEs.configId,
+          response_type: 'code',
+          override_default_response_type: true,
+          extras: { setup: {}, featureType: 'whatsapp_business_app_onboarding', sessionInfoVersion: '3' },
+        });
+      }).then(async (response) => {
+        const code = response && response.authResponse && response.authResponse.code;
+        if (ccEs.event === 'CANCEL') { ccEsStatus('Conexão cancelada.'); return; }
+        if (ccEs.event === 'ERROR') { ccEsStatus(ccEs.error || 'A Meta recusou a conexão.'); return; }
+        if (!code) { ccEsStatus('A Meta não devolveu o código. Tente de novo.'); return; }
+        ccEsStatus('Conectando o número…');
+        const gotIds = await ccWaitEsIds();
+        if (!gotIds) { ccEsStatus('A Meta não informou a conta do WhatsApp. Conclua o passo no Facebook e tente de novo.'); return; }
+        const res = await fetch(`${API_BASE_URL}/api/whatsapp/embedded-signup`, {
+          method: 'POST',
+          headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ accountId, code, wabaId: ccEs.wabaId, phoneNumberId: ccEs.phoneNumberId }),
+        });
+        if (res.status === 401) { logout(); return; }
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
+        ccState.whatsapp = data.whatsapp || ccState.whatsapp;
+        const phone = (data.whatsapp && data.whatsapp.displayPhone) || '';
+        const sync = data.sync || {};
+        const hist = sync.history && sync.history.ok ? 'Histórico pedido.' : (sync.history ? 'Histórico não compartilhado ou ainda indisponível.' : '');
+        ccEsStatus(`WhatsApp conectado${phone ? `: ${phone}` : ''}. ${hist}`.trim());
+        if (data.whatsapp) {
+          document.getElementById('cwPhoneId').value = data.whatsapp.phoneNumberId || '';
+          document.getElementById('cwWaba').value = data.whatsapp.wabaId || '';
+          document.getElementById('cwDisplay').value = data.whatsapp.displayPhone || '';
+        }
+        ccWaNote();
+      });
+    } catch (e) {
+      ccEsStatus(e.message || 'Não consegui conectar.');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
   function ccOpenWa(){
     const wa = ccState.whatsapp || {};
     document.getElementById('cwPhoneId').value = wa.phoneNumberId || '';
@@ -15308,6 +15472,10 @@
     document.getElementById('cwDisplay').value = wa.displayPhone || '';
     document.getElementById('cwHook').textContent = `${API_BASE_URL}/api/whatsapp/webhook`;
     ccMsgEl('ccWaError', '');
+    ccEsStatus('');
+    ccRefreshEsConfig().then(() => {
+      if (wa.disconnected && ccEs.configured) ccEsStatus('Este número está desconectado na Meta. Conecte de novo.');
+    });
     ccOpenModal('ccWaModal');
   }
   async function ccSaveWa(ev, disconnect){
