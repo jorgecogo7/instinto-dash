@@ -159,7 +159,7 @@ app.post('/api/sync', requireAdminAuth, async (req, res) => {
   }
 });
 
-const RELEASE = '2026-12-11-whatsapp-qr';
+const RELEASE = '2026-12-11-whatsapp-modelos';
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',

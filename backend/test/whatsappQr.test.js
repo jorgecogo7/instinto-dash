@@ -265,5 +265,5 @@ test('QR expirado sem escanear para a sessão', async () => {
 test('server.js liga a restauração e a versão nova', () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/server.js'), 'utf8');
   assert.match(src, /whatsappQr'\)\.restoreAll\(\)/);
-  assert.match(src, /2026-12-11-whatsapp-qr/);
+  assert.match(src, /2026-12-11-whatsapp-modelos/);
 });
