@@ -143,6 +143,8 @@ app.use('/api/cs', requireAdminAuth, require('./routes/cs'));
 app.use('/api/gestor-access', requireAdminAuth, gestorRoutes.keysRouter);
 // API dos gestores (IA): chave própria, só ler métricas e gravar análises.
 app.use('/api/gestor', gestorRoutes.machineRouter);
+// Histórico para agentes externos. Token próprio (SID_AGENT_LOG_TOKEN), sem o login da agência.
+app.use('/api/agentes', require('./routes/agentHistory'));
 // Área do cliente (login próprio de cada cliente).
 app.use('/api/client/crm', requireClientAuth, crmRoutes.clientRouter);
 app.use('/api/client', requireClientAuth, clientRoutes);
@@ -157,7 +159,7 @@ app.post('/api/sync', requireAdminAuth, async (req, res) => {
   }
 });
 
-const RELEASE = '2026-12-11-inativos-fora-seletor';
+const RELEASE = '2026-12-11-historico-mudancas';
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',

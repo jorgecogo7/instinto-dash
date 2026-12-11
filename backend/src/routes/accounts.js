@@ -14,6 +14,7 @@ const kpiPreference = require('../lib/kpiPreference');
 const activeCreatives = require('../lib/activeCreatives');
 const activeKeywords = require('../lib/activeKeywords');
 const clientStatus = require('../lib/clientStatus');
+const clientHistory = require('../lib/clientHistory');
 
 const router = express.Router();
 
@@ -216,8 +217,20 @@ router.patch('/:id', async (req, res) => {
     return res.status(400).json({ error: 'Nenhum campo válido para atualizar.' });
   }
   try {
+    const accounts = await accountsStore.getAll();
+    const current = accounts.find((a) => a.id === req.params.id);
+    if (!current) return res.status(404).json({ error: 'Cliente não encontrado.' });
+    const beforeStatus = clientStatus.canonicalStatus(current.status);
     const updated = await accountsStore.update(req.params.id, changes);
     if (!updated) return res.status(404).json({ error: 'Cliente não encontrado.' });
+    if (changes.status && changes.status !== beforeStatus) {
+      const label = (s) => s || 'sem status';
+      await clientHistory.systemChange(current.id, {
+        platform: 'outro',
+        type: 'configuracao',
+        description: `Status do cliente alterado de ${label(beforeStatus)} para ${label(changes.status)}.`,
+      });
+    }
     res.json(presentAccount(updated));
   } catch (err) {
     console.error(err);
@@ -261,6 +274,14 @@ router.post('/:id/connect-google', async (req, res) => {
     const updated = await accountsStore.update(req.params.id, {
       google: { status: 'connected', customerId, accountName: verified.name },
     });
+    const sameGoogle = (account.google || {}).customerId === customerId && (account.google || {}).status === 'connected';
+    if (!sameGoogle) {
+      await clientHistory.systemChange(account.id, {
+        platform: 'google',
+        type: 'configuracao',
+        description: `Conectou a conta do Google Ads ${customerId}${verified.name ? ` (${verified.name})` : ''}.`,
+      });
+    }
     res.json(presentAccount(updated));
   } catch (err) {
     console.error(err);
@@ -377,6 +398,20 @@ router.post('/:id/meta-connection', async (req, res) => {
     if (!syncEnabled || meta.status !== 'connected') meta.sync.nextSyncAt = null;
     const updated = await accountsStore.update(req.params.id, { meta, instagramApi });
 
+    const bits = [];
+    if (metaService.normalizeAdAccountId(prevMeta.adAccountId) !== metaService.normalizeAdAccountId(meta.adAccountId)) {
+      bits.push(meta.adAccountId ? `conta de anúncios ${meta.adAccountId}` : 'conta de anúncios removida');
+    }
+    if ((prevMeta.pageId || null) !== (pageId || null)) bits.push(pageId ? `página ${pageId}` : 'página removida');
+    if ((prevMeta.igBusinessId || null) !== (meta.igBusinessId || null)) bits.push(meta.igBusinessId ? `Instagram ${meta.igBusinessId}` : 'Instagram removido');
+    if (bits.length) {
+      await clientHistory.systemChange(account.id, {
+        platform: 'meta',
+        type: 'configuracao',
+        description: `Atualizou a integração da Meta: ${bits.join(', ')}.`,
+      });
+    }
+
     // Conectou (ou trocou) a conta com o sync ligado e ainda não há uma rodada válida
     // dessa conta? Já dispara a primeira em segundo plano — a tela acompanha pelo status.
     const needsFirstSync = syncEnabled && meta.status === 'connected' && !(meta.sync && meta.sync.lastSyncAt);
@@ -459,6 +494,13 @@ router.post('/:id/disconnect', async (req, res) => {
     };
     patch.activityLog = [...(account.activityLog || []), entry];
     const updated = await accountsStore.update(req.params.id, patch);
+    await clientHistory.systemChange(account.id, {
+      id: entry.id,
+      at: entry.at,
+      platform: platform === 'google' ? 'google' : platform === 'meta' ? 'meta' : 'outro',
+      type: 'configuracao',
+      description: entry.text,
+    });
     cache.del(`integration-health:${req.params.id}`);
     cache.del('integration-health:all');
     res.json(presentAccount(updated));
@@ -511,6 +553,26 @@ router.delete('/:id/client-access', async (req, res) => {
   }
 });
 
+// GET /api/accounts/:id/historico — histórico interno (agência). Junta as
+// notas antigas da ficha com as mudanças registradas pelo sistema e pelos
+// agentes. Mais recente primeiro. O link do cliente não usa esta rota.
+router.get('/:id/historico', async (req, res) => {
+  try {
+    const account = await accountsStore.getById(req.params.id);
+    if (!account) return res.status(404).json({ error: 'Cliente não encontrado.' });
+    const entries = await clientHistory.listMerged(account, req.query.limit);
+    res.json({
+      clientId: account.id,
+      name: account.name,
+      entries: entries.map(clientHistory.present),
+    });
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message });
+    console.error(err);
+    res.status(500).json({ error: 'Não foi possível carregar o histórico agora.' });
+  }
+});
+
 // POST /api/accounts/:id/log — adiciona uma entrada no histórico do
 // cliente (ficha 360°). Só permite acrescentar (nunca editar ou apagar uma
 // entrada antiga), pra manter o histórico confiável.
@@ -526,11 +588,15 @@ router.post('/:id/log', async (req, res) => {
     const entry = {
       id: crypto.randomBytes(6).toString('hex'),
       text,
-      author: sanitizeString(req.body.author, 40) || 'JC',
+      description: text,
+      author: sanitizeString(req.body.author, 80) || (req.user && req.user.username) || 'JC',
       at: new Date().toISOString(),
+      platform: 'outro',
+      type: 'outro',
     };
     const activityLog = [...(account.activityLog || []), entry];
     const updated = await accountsStore.update(req.params.id, { activityLog });
+    await clientHistory.recordSafe(account.id, entry);
     res.status(201).json(presentAccount(updated));
   } catch (err) {
     console.error(err);

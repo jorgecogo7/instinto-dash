@@ -17,14 +17,21 @@ function isAbmixAccount(account) {
 }
 
 async function deactivateAbmix(store) {
+  const clientHistory = require('./clientHistory');
   const accounts = await store.getAll();
   const changed = [];
   for (const account of accounts) {
     if (!isAbmixAccount(account)) continue;
     if (account.status === 'inativo') continue;
+    const before = account.status;
     const saved = await store.update(account.id, { status: 'inativo' });
     if (!saved) continue;
     changed.push(account.id);
+    await clientHistory.systemChange(account.id, {
+      platform: 'outro',
+      type: 'configuracao',
+      description: `Status do cliente alterado de ${before || 'sem status'} para inativo.`,
+    });
   }
   return { changed, found: accounts.some(isAbmixAccount) };
 }

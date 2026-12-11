@@ -20,6 +20,7 @@ const metaService = require('../services/metaService');
 const metaVideo = require('../services/metaVideo');
 const videoUploads = require('../services/videoUploads');
 const cityLookup = require('../services/cityLookup');
+const clientHistory = require('../lib/clientHistory');
 
 const router = express.Router({ mergeParams: true });
 
@@ -128,6 +129,22 @@ function publishSummary(result) {
     return result.created.map((c) => `${label[c.type] || c.type}${c.name ? ` "${c.name}"` : ''} ${c.id}`).join(', ');
   }
   return Object.entries(result.ids || {}).map(([k, v]) => `${k}: ${v}`).join(', ');
+}
+
+function publishHistoryText(draft) {
+  const mock = !!(draft.publish && draft.publish.mock);
+  const where = draft.platform === 'google' ? 'no Google Ads' : 'na Meta';
+  const summary = publishSummary({
+    created: (draft.publish && draft.publish.created) || [],
+    ids: (draft.publish && draft.publish.ids) || {},
+  });
+  const extra = draft.platform === 'google'
+    ? 'A publicação inclui orçamento, grupo de anúncios, palavras-chave e anúncio.'
+    : 'A publicação inclui orçamento, conjuntos, público e criativos.';
+  const head = mock
+    ? `Simulação: publicou a campanha "${draft.name}" pausada ${where} (nada foi enviado à plataforma).`
+    : `Publicou a campanha "${draft.name}" pausada ${where}.`;
+  return `${head} ${extra}${summary ? ` ${summary}.` : ''}`;
 }
 
 router.get('/drafts/:id', async (req, res) => {
@@ -274,6 +291,19 @@ router.post('/drafts/:id/publish', async (req, res) => {
   }
   draft.updatedAt = new Date().toISOString();
   await store.save(account.id, draft, ['publishing']);
+  if (draft.status === 'published') {
+    await clientHistory.systemChange(account.id, {
+      platform: draft.platform === 'google' ? 'google' : 'meta',
+      type: 'campanha',
+      description: publishHistoryText(draft),
+    });
+  } else if (draft.publish && Array.isArray(draft.publish.partialCreated) && draft.publish.partialCreated.length) {
+    await clientHistory.systemChange(account.id, {
+      platform: draft.platform === 'google' ? 'google' : 'meta',
+      type: 'campanha',
+      description: `A publicação da campanha "${draft.name}" parou no meio. O que a plataforma já criou ficou pausado: ${publishSummary({ created: draft.publish.partialCreated })}.`,
+    });
+  }
   res.status(draft.status === 'published' ? 200 : 502).json(draft);
 });
 
@@ -363,6 +393,15 @@ router.post('/drafts/:id/append-ads', async (req, res) => {
   draft.status = 'published';
   draft.updatedAt = new Date().toISOString();
   await store.save(account.id, draft, ['publishing']);
+  const createdNow = status === 200 ? (body.appended || []) : (body.partial || []);
+  if (createdNow.length) {
+    const sim = body.mock ? 'Simulação: ' : '';
+    await clientHistory.systemChange(account.id, {
+      platform: 'meta',
+      type: 'criativo',
+      description: `${sim}Adicionou anúncio(s) pausado(s) na campanha "${draft.name}", conjunto "${adSetName}": ${publishSummary({ created: createdNow })}.`,
+    });
+  }
   res.status(status).json({ ...body, draft });
 });
 
@@ -393,6 +432,14 @@ router.post('/adsets/:adSetId/append-ads', async (req, res) => {
     if (!result.dryRun && !result.mock) {
       console.info(`[campanhas] ${who(req).by} adicionou anúncios PAUSADOS no conjunto ${adSetId} (${account.id}): ${publishSummary(result)}`);
     }
+    if (!result.dryRun && (result.created || []).length) {
+      const sim = result.mock ? 'Simulação: ' : '';
+      await clientHistory.systemChange(account.id, {
+        platform: 'meta',
+        type: 'criativo',
+        description: `${sim}Adicionou anúncio(s) pausado(s) no conjunto ${adSetId} da Meta: ${publishSummary(result)}.`,
+      });
+    }
     return res.json({ appended: result.created, adSet: result.adSet, reference: result.reference, warnings: result.warnings || [], mock: result.mock, dryRun: result.dryRun, requests: result.requests });
   } catch (err) {
     console.error('Adicionar anúncios em conjunto existente falhou:', err.message);
@@ -420,7 +467,14 @@ router.post('/ads/:adId/whatsapp-message', async (req, res) => {
   if ([greeting, ...iceBreakers].some((t) => t.includes('\u2014'))) return res.status(400).json({ error: 'Sem travessão (—) nos textos.' });
   try {
     const result = await publisher.replaceAdWhatsappMessage(account, { adId, greeting, iceBreakers, dryRun: req.body.dryRun === true });
-    if (result.alterado) console.info(`[campanhas] ${who(req).by} trocou a mensagem do WhatsApp do anúncio ${adId} (${account.id})`);
+    if (result.alterado) {
+      console.info(`[campanhas] ${who(req).by} trocou a mensagem do WhatsApp do anúncio ${adId} (${account.id})`);
+      await clientHistory.systemChange(account.id, {
+        platform: 'meta',
+        type: 'criativo',
+        description: `Trocou a mensagem padrão do WhatsApp do anúncio ${adId}.`,
+      });
+    }
     return res.json(result);
   } catch (err) {
     console.error('Trocar mensagem do WhatsApp do anúncio falhou:', err.message);
@@ -532,6 +586,13 @@ router.post('/video-uploads/:uploadId/finish', async (req, res) => {
   try {
     const rec = await videoUploads.finishSession({ uploadId: req.params.uploadId, clientId: account.id });
     await store.addVideo(account.id, rec);
+    if (!rec.mock) {
+      await clientHistory.systemChange(account.id, {
+        platform: 'meta',
+        type: 'criativo',
+        description: `Enviou o vídeo "${rec.name}" para a biblioteca da Meta.`,
+      });
+    }
     res.status(201).json(publicVideo(rec));
   } catch (err) { fail(res, err); }
 });

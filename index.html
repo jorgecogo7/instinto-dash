@@ -871,6 +871,8 @@
   .history-entry{ background: var(--bg-panel-2); border:1px solid var(--card-border); border-radius:10px; padding:12px 14px; }
   .history-entry-meta{ font-size:11px; color:var(--text-dim); margin-bottom:5px; }
   .history-entry-text{ font-size:13px; white-space:pre-wrap; }
+  body.public-mode #cdPaneHistory,
+  body.client-mode #cdPaneHistory{ display:none !important; }
 
   /* ---- Seletor de período (calendário) ---- */
   .range-picker{ position:relative; display:inline-block; }
@@ -3680,7 +3682,7 @@
         <button type="button" class="g-tab" id="cdTabBtnSocial" onclick="setClientDetailTab('social')">Redes Sociais</button>
         <button type="button" class="g-tab" id="cdTabBtnInsights" onclick="setClientDetailTab('insights')">Observações</button>
         <button type="button" class="g-tab" id="cdTabBtnContract" onclick="setClientDetailTab('contract')">Contrato</button>
-        <button type="button" class="g-tab" id="cdTabBtnHistory" onclick="setClientDetailTab('history')">Histórico</button>
+        <button type="button" class="g-tab cnav-admin" id="cdTabBtnHistory" onclick="setClientDetailTab('history')">Histórico</button>
         <button type="button" class="g-tab" id="cdTabBtnIntegrations" onclick="setClientDetailTab('integrations')">Integrações</button>
         <button type="button" class="g-tab" id="cdTabBtnAccess" onclick="setClientDetailTab('access')">Acesso do cliente</button>
         <button type="button" class="g-tab" id="cdTabBtnReports" onclick="setClientDetailTab('reports')">Relatório automático</button>
@@ -3940,14 +3942,15 @@
         <div id="cdContractContent"></div>
       </div>
 
-      <!-- ===== Aba: Histórico (ficha 360°) ===== -->
-      <div class="cd-pane" id="cdPaneHistory">
+      <!-- ===== Aba: Histórico (só a agência; o link ?share= e o login do cliente não veem) ===== -->
+      <div class="cd-pane cnav-admin" id="cdPaneHistory">
         <div class="history-add-row">
           <textarea class="modal-input" id="historyNewText" rows="2" placeholder="Registrar algo no histórico deste cliente (ligação, reunião, decisão)..."></textarea>
           <button type="button" class="btn-add" onclick="addHistoryEntry()">+ Adicionar</button>
         </div>
         <div id="historyError" class="modal-error" style="display:none;"></div>
         <div id="historyTimeline" class="history-timeline"></div>
+        <div class="footnote">Horário de Brasília. Só a agência vê este histórico: o login do cliente e o link de compartilhamento não mostram estas entradas.</div>
       </div>
 
       <!-- ===== Aba: Integrações ===== -->
@@ -9074,8 +9077,17 @@
       </div>`).join('');
   }
 
-  /* ---------- Histórico do cliente (ficha 360°) ---------- */
+  /* ---------- Histórico do cliente (só a agência) ---------- */
+  function historyWhen(entry){
+    if (entry && entry.atBrasilia) return entry.atBrasilia;
+    const iso = entry && entry.at;
+    if (!iso) return '';
+    try {
+      return new Date(iso).toLocaleString('pt-BR', { timeZone:'America/Sao_Paulo', day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit', hourCycle:'h23' });
+    } catch (e) { return iso; }
+  }
   async function addHistoryEntry(){
+    if (PUBLIC_TOKEN || CLIENT_MODE) return;
     const textEl = document.getElementById('historyNewText');
     const errEl = document.getElementById('historyError');
     const text = (textEl.value || '').trim();
@@ -9091,27 +9103,45 @@
       if (!res.ok) throw new Error(data.error || 'Não foi possível registrar.');
       rawAccountsById[currentClientId] = data;
       textEl.value = '';
-      renderClientHistoryPane();
+      await renderClientHistoryPane();
     } catch (err) {
       errEl.textContent = err.message;
       errEl.style.display = 'block';
     }
   }
 
-  function renderClientHistoryPane(){
+  async function renderClientHistoryPane(){
     const wrap = document.getElementById('historyTimeline');
     if (!wrap || !currentClientId) return;
-    const account = rawAccountsById[currentClientId];
-    const log = (account?.activityLog || []).slice().reverse();
-    if (!log.length) {
-      wrap.innerHTML = `<div class="cd-empty">Nenhum registro ainda: use o campo acima pra começar o histórico desse cliente.</div>`;
-      return;
-    }
-    wrap.innerHTML = log.map(entry => `
+    if (PUBLIC_TOKEN || CLIENT_MODE) { wrap.innerHTML = ''; return; }
+    const reqId = currentClientId;
+    wrap.innerHTML = `<div class="cd-empty">Carregando histórico…</div>`;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/accounts/${encodeURIComponent(reqId)}/historico`, { headers: authHeaders() });
+      if (res.status === 401) { logout(); return; }
+      const data = await res.json().catch(() => ({}));
+      if (currentClientId !== reqId || PUBLIC_TOKEN || CLIENT_MODE) return;
+      if (!res.ok) throw new Error(data.error || 'Não foi possível carregar o histórico.');
+      const log = data.entries || [];
+      if (!log.length) {
+        wrap.innerHTML = `<div class="cd-empty">Nenhuma mudança registrada ainda.</div>`;
+        return;
+      }
+      wrap.innerHTML = log.map(entry => {
+        const bits = [historyWhen(entry), entry.author || 'Sistema'];
+        if (entry.platform && entry.platform !== 'outro') bits.push(entry.platformLabel || entry.platform);
+        if (entry.type && entry.type !== 'outro') bits.push(entry.typeLabel || entry.type);
+        const description = entry.description || entry.text || '';
+        return `
       <div class="history-entry">
-        <div class="history-entry-meta">${escapeHtml(entry.author || 'JC')} · ${timeAgo(entry.at)}</div>
-        <div class="history-entry-text">${escapeHtml(entry.text)}</div>
-      </div>`).join('');
+        <div class="history-entry-meta">${bits.map(escapeHtml).join(' · ')}</div>
+        <div class="history-entry-text">${escapeHtml(description)}</div>
+      </div>`;
+      }).join('');
+    } catch (err) {
+      if (currentClientId !== reqId || PUBLIC_TOKEN || CLIENT_MODE) return;
+      wrap.innerHTML = `<div class="cd-empty">${escapeHtml(err.message)}</div>`;
+    }
   }
 
   /* ---------- Detalhe do cliente: Integrações ---------- */
@@ -11025,8 +11055,8 @@
   function setClientDetailTab(tab){
     // Link do cliente (?share=): só Anúncios e Redes Sociais, nunca as abas internas.
     if (PUBLIC_TOKEN && tab !== 'overview' && tab !== 'social') tab = 'overview';
-    // Login de cliente não entra em Integrações (conectar e remover conta é só da agência).
-    if (CLIENT_MODE && tab === 'integrations') tab = 'overview';
+    // Login de cliente não entra em Integrações nem no histórico (só a agência).
+    if (CLIENT_MODE && (tab === 'integrations' || tab === 'history')) tab = 'overview';
     document.getElementById('cdTabBtnOverview').classList.toggle('active', tab === 'overview');
     document.getElementById('cdTabBtnSocial').classList.toggle('active', tab === 'social');
     document.getElementById('cdTabBtnInsights').classList.toggle('active', tab === 'insights');

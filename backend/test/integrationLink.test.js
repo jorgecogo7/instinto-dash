@@ -12,6 +12,7 @@ const { requireAdminAuth } = require('../src/middleware/adminAuth');
 const accountsStore = require('../src/data/accountsStore');
 const accountsRoutes = require('../src/routes/accounts');
 const cache = require('../src/lib/cache');
+const historyStore = require('../src/data/clientHistoryStore');
 
 function sample() {
   return {
@@ -151,6 +152,7 @@ test('POST /api/accounts/:id/disconnect exige admin e não apaga o cliente', asy
   const orig = { getById: accountsStore.getById, update: accountsStore.update };
   let stored = sample();
   let updates = 0;
+  historyStore.useMemory();
   accountsStore.getById = async (id) => (id === stored.id ? stored : null);
   accountsStore.update = async (id, changes) => {
     assert.equal(id, stored.id);
@@ -234,7 +236,13 @@ test('POST /api/accounts/:id/disconnect exige admin e não apaga o cliente', asy
     assert.equal(visibilityOf(stored).social, true);
     assert.equal(stored.shareToken, 'share-do-cliente');
     assert.equal(updates, 3);
+    const logged = historyStore.memoryRows().filter((e) => e.clientId === 'otica');
+    assert.equal(logged.filter((e) => e.platform === 'google' && e.author === 'Sistema' && /Google Ads desconectado/.test(e.description)).length, 1);
+    assert.equal(logged.filter((e) => e.platform === 'meta' && e.type === 'configuracao').length, 1);
+    assert.equal(logged.filter((e) => e.platform === 'outro').length, 1);
+    assert.equal(logged.some((e) => /salt:secreto|share-do-cliente/.test(e.description)), false);
   } finally {
+    historyStore.resetMemory();
     accountsStore.getById = orig.getById;
     accountsStore.update = orig.update;
     if (server) server.close();

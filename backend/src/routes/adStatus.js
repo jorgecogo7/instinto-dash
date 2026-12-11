@@ -16,6 +16,7 @@ const accountsStore = require('../data/accountsStore');
 const logStore = require('../data/adStatusLogStore');
 const campaignsStore = require('../data/campaignsStore');
 const service = require('../services/adStatusService');
+const clientHistory = require('../lib/clientHistory');
 
 const router = express.Router({ mergeParams: true });
 const PLATFORMS = ['meta', 'google'];
@@ -107,6 +108,17 @@ router.post('/:platform/:level/:id/status', async (req, res) => {
       mock: r.mock, result: r.unchanged ? 'sem mudança' : 'ok',
     };
     await logStore.add(account.id, entry).catch((e) => console.error('Histórico de status não gravou:', e.message));
+    if (!r.unchanged) {
+      const verb = status === 'PAUSED' ? 'Pausou' : 'Ativou';
+      const levelLabel = { campaign: 'a campanha', adset: 'o conjunto', ad: 'o anúncio' }[level];
+      const where = platform === 'google' ? 'no Google Ads' : 'na Meta';
+      const name = (r.after && r.after.name) || (r.before && r.before.name) || id;
+      await clientHistory.systemChange(account.id, {
+        platform,
+        type: level === 'ad' ? 'criativo' : 'campanha',
+        description: `${verb} ${levelLabel} "${name}" ${where}.`,
+      });
+    }
     res.json({ ok: true, mock: r.mock, unchanged: !!r.unchanged, item: { ...r.after, level }, log: entry });
   } catch (err) {
     if (err.status !== 400) {

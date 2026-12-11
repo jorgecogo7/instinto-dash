@@ -24,6 +24,7 @@ const config = require('../config');
 const accountsStore = require('../data/accountsStore');
 const logStore = require('../data/gtmLogStore');
 const gtm = require('../services/gtmService');
+const clientHistory = require('../lib/clientHistory');
 
 const adminRouter = express.Router();
 const callbackRouter = express.Router();
@@ -189,6 +190,13 @@ adminRouter.post('/:clientId/connect', async (req, res) => {
     const link = { ...found, linkedAt: new Date().toISOString(), linkedBy: req.user.username };
     const prev = r.account.gtm && r.account.gtm.publicId;
     await accountsStore.update(r.account.id, { gtm: link });
+    await clientHistory.systemChange(r.account.id, {
+      platform: 'gtm',
+      type: 'configuracao',
+      description: prev && prev !== link.publicId
+        ? `Trocou o contêiner do Tag Manager de ${prev} para ${link.publicId}.`
+        : `Conectou o contêiner ${link.publicId} do Tag Manager.`,
+    });
     const others = r.accounts.filter((a) => a.id !== r.account.id && a.gtm && a.gtm.publicId === link.publicId).map((a) => a.name);
     await logger(req, { ...r.account, gtm: link })({ action: 'connect', detail: prev && prev !== link.publicId ? `Contêiner trocado de ${prev} para ${link.publicId}` : `Contêiner ${link.publicId} conectado` });
     res.json({ linked: link, warning: others.length ? `Atenção: este contêiner também está conectado em ${[...new Set(others)].slice(0, 5).join(', ')}${new Set(others).size > 5 ? ` e mais ${new Set(others).size - 5}` : ''}.` : null });
@@ -199,8 +207,14 @@ adminRouter.post('/:clientId/disconnect', async (req, res) => {
   try {
     const r = await loadClient(req, res); if (!r) return;
     if (!r.account.gtm) return res.json({ linked: null });
-    await logger(req, r.account)({ action: 'disconnect', detail: `Contêiner ${r.account.gtm.publicId} desvinculado do sistema (nada foi alterado no Tag Manager)` });
+    const publicId = r.account.gtm.publicId;
+    await logger(req, r.account)({ action: 'disconnect', detail: `Contêiner ${publicId} desvinculado do sistema (nada foi alterado no Tag Manager)` });
     await accountsStore.update(r.account.id, { gtm: null });
+    await clientHistory.systemChange(r.account.id, {
+      platform: 'gtm',
+      type: 'configuracao',
+      description: `Desvinculou o contêiner ${publicId} do Tag Manager neste cliente. Nada foi alterado no Google.`,
+    });
     res.json({ linked: null });
   } catch (e) { sendError(res, e); }
 });
@@ -218,6 +232,13 @@ adminRouter.post('/:clientId/tags', async (req, res) => {
   const link = requireLink(r.account, res); if (!link) return;
   try {
     const out = await gtm.createTag(link, req.body || {}, { log: logger(req, r.account), user: req.user.username });
+    const tagName = out.tag && out.tag.name;
+    const trigName = out.trigger && out.trigger.name;
+    await clientHistory.systemChange(r.account.id, {
+      platform: 'gtm',
+      type: 'configuracao',
+      description: `Criou a tag "${tagName || 'sem nome'}" no rascunho do Tag Manager${trigName ? ` e o acionador "${trigName}"` : ''}.`,
+    });
     res.status(201).json(out);
   } catch (e) {
     if (e.status && e.status !== 400) await logger(req, r.account)({ action: 'create_tag', result: e.code === 'duplicate' ? 'recusado' : 'erro', detail: `Falha ao criar tag (${(req.body && req.body.kind) || '?'}): ${e.message}` });
@@ -241,6 +262,11 @@ adminRouter.post('/:clientId/publish', async (req, res) => {
   try {
     const out = await gtm.publish(link, req.body.expected, { log, user: req.user.username });
     await log({ action: 'publish', detail: `Versão ${out.versionId} publicada com ${out.changes.length} alteração(ões)`, itemId: out.versionId, changes: out.changes.map((c) => `${c.kindLabel} ${c.statusLabel}: ${c.name}`) });
+    await clientHistory.systemChange(r.account.id, {
+      platform: 'gtm',
+      type: 'configuracao',
+      description: `Publicou a versão ${out.versionId} do Tag Manager com ${out.changes.length} alteração(ões).`,
+    });
     res.json(out);
   } catch (e) {
     if (e.code !== 'changed' && e.code !== 'nothing') await log({ action: 'publish', result: 'erro', detail: e.message, ...(e.versionId ? { itemId: e.versionId } : {}) });

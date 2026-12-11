@@ -379,4 +379,22 @@ function ensureNpsTable() {
   return npsReady;
 }
 
-module.exports = { ensureNpsTable, ensureGestorTables, getPool, ensureTable, ensureLeadsTable, ensureContractsTable, ensureFormsTables, ensureReportsTable, ensureHealthTable, ensureCrmTables, ensureCampaignTables, ensureAdStatusLogTable, ensureGtmLogTable, ensureGoogleCacheTable };
+// Histórico de mudanças da conta (painel da agência e agentes). Nunca é
+// lido pelo login do cliente nem pelo link de compartilhamento.
+let clientHistoryReady = null;
+function ensureClientHistoryTable() {
+  if (!clientHistoryReady) {
+    clientHistoryReady = getPool().query(`
+      CREATE TABLE IF NOT EXISTS client_history (
+        id VARCHAR(191) PRIMARY KEY,
+        client_id VARCHAR(191) NOT NULL,
+        created_at DATETIME(3) NOT NULL,
+        data JSON NOT NULL,
+        INDEX idx_client_history (client_id, created_at)
+      )
+    `);
+  }
+  return clientHistoryReady;
+}
+
+module.exports = { ensureNpsTable, ensureGestorTables, getPool, ensureTable, ensureLeadsTable, ensureContractsTable, ensureFormsTables, ensureReportsTable, ensureHealthTable, ensureCrmTables, ensureCampaignTables, ensureAdStatusLogTable, ensureGtmLogTable, ensureGoogleCacheTable, ensureClientHistoryTable };
