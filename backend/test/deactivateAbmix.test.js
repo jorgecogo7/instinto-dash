@@ -10,6 +10,7 @@ test('reconhece a Abmix pelo nome ou pelo slug, sem pegar nome parecido', () => 
   assert.equal(isAbmixAccount({ id: 'abmix', name: 'Abmix' }), true);
   assert.equal(isAbmixAccount({ id: 'x', name: ' ABMIX ' }), true);
   assert.equal(isAbmixAccount({ id: 'Abmix', name: 'Outro' }), true);
+  assert.equal(isAbmixAccount({ id: 'x', name: 'Abmix.' }), true);
   assert.equal(isAbmixAccount({ id: 'abmix-seguros', name: 'Abmix Seguros' }), false);
   assert.equal(isAbmixAccount({ id: 'arvis', name: 'Arvis' }), false);
   assert.equal(isAbmixAccount(null), false);
@@ -49,6 +50,7 @@ test('a subida grava só status inativo na Abmix e a segunda vez não regrava', 
 
   const second = await deactivateAbmix(store);
   assert.deepEqual(second.changed, []);
+  assert.equal(second.found, true);
   assert.equal(updates.length, 1);
 });
 

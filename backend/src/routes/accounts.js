@@ -87,9 +87,15 @@ function pickEditableFields(body) {
 }
 
 // GET /api/accounts — lista clientes, status de conexão e dados de gestão.
+// Sem query, esconde inativo: é o que o seletor do painel consome.
+// ?incluirInativos=1 devolve também os desativados (aba Desativados, para reativar).
 router.get('/', async (req, res) => {
   try {
-    res.json((await accountsStore.getAll()).map(presentAccount));
+    let rows = (await accountsStore.getAll()).map(presentAccount);
+    const incluir = req.query.incluirInativos === '1' || req.query.incluirInativos === 'true';
+    if (!incluir) rows = rows.filter((a) => !clientStatus.isInactiveClient(a));
+    res.set('Cache-Control', 'no-store');
+    res.json(rows);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: err.message });

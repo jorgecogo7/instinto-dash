@@ -55,6 +55,7 @@ function loadSwitcher() {
     'function escapeHtml(s){ return String(s == null ? "" : s); }',
     'const initials = n => String(n || "?").split(" ").slice(0,2).map(w => w[0] || "").join("").toUpperCase();',
     'var rawAccountsById = {};',
+    'var operationalIds = null;',
     'var WS = "agency";',
     'var __sbLabel = "";',
     'var __wsList = "";',
@@ -171,6 +172,15 @@ test('seletor esconde a Abmix inativa, mantém a agência e o selo Interno', () 
   assert.match(search, /Instinto Digital \(Agência\)/);
   assert.doesNotMatch(search, />Abmix</);
   assert.match(search, /Nenhum cliente encontrado/);
+
+  // A lista que GET /api/accounts devolve (sem inativos) também manda no seletor.
+  ui.rawAccountsById.abmix = { id: 'abmix', name: 'Abmix', status: 'ativo', agency: 'instinto' };
+  ui.operationalIds = new Set(['arvis', 'bios', 'lf-apple', 'instinto-digital']);
+  ui.renderWsMenu('');
+  const fromApi = ui.document.getElementById('wsList').innerHTML;
+  assert.match(fromApi, /Instinto Digital \(Agência\)/);
+  assert.doesNotMatch(fromApi, />Abmix</);
+  assert.match(fromApi, />Arvis</);
 });
 
 test('cliente atual inativo continua abrindo no botão, sem entrar na lista', () => {
@@ -387,7 +397,11 @@ test('a API devolve inativo para o painel e grava o sinônimo como inativo', asy
   const port = server.address().port;
   const admin = createSessionToken('jc');
   try {
-    const list = await request(port, 'GET', '/api/accounts', { token: admin });
+    const hidden = await request(port, 'GET', '/api/accounts', { token: admin });
+    assert.equal(hidden.status, 200);
+    assert.deepEqual(hidden.json, []);
+
+    const list = await request(port, 'GET', '/api/accounts?incluirInativos=1', { token: admin });
     assert.equal(list.status, 200);
     assert.equal(list.json[0].status, 'inativo');
     assert.equal(list.json[0].name, 'Síntese Moema');
