@@ -229,12 +229,17 @@ function runHealthChecks() {
 setTimeout(runHealthChecks, 60 * 1000);
 setInterval(runHealthChecks, 60 * 60 * 1000);
 
-function runAbmixDeactivation() {
+function runAbmixDeactivation(attempt) {
+  const n = attempt || 1;
   deactivateAbmix(accountsStore)
     .then((result) => {
       if (result.changed.length) console.log(`Abmix marcada como inativa (${result.changed.length}).`);
+      else if (!result.found) console.log('Abmix: nenhuma conta com esse nome ou slug.');
     })
-    .catch((err) => console.error('Marcação da Abmix como inativa falhou:', err.message));
+    .catch((err) => {
+      console.error('Marcação da Abmix como inativa falhou:', err.message);
+      if (n < 4) setTimeout(() => runAbmixDeactivation(n + 1), 5000);
+    });
 }
 
 app.listen(config.port, () => {

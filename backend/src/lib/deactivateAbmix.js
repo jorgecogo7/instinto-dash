@@ -5,10 +5,10 @@
  */
 function foldLabel(value) {
   return String(value == null ? '' : value)
-    .trim()
-    .toLowerCase()
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '');
 }
 
 function isAbmixAccount(account) {
@@ -22,10 +22,11 @@ async function deactivateAbmix(store) {
   for (const account of accounts) {
     if (!isAbmixAccount(account)) continue;
     if (account.status === 'inativo') continue;
-    await store.update(account.id, { status: 'inativo' });
+    const saved = await store.update(account.id, { status: 'inativo' });
+    if (!saved) continue;
     changed.push(account.id);
   }
-  return { changed };
+  return { changed, found: accounts.some(isAbmixAccount) };
 }
 
 // Só para o teste saber que o sinônimo também entra na condição de "já inativo"

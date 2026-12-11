@@ -7136,8 +7136,9 @@
   function isOutOfOperation(a){
     return isInactiveClient(a) || isInternalClient(a);
   }
+  let operationalIds = null;
   function ovActiveAccounts(){
-    return Object.values(rawAccountsById).filter(a => !isOutOfOperation(a) && clientAgency(a) === 'instinto')
+    return Object.values(rawAccountsById).filter(a => !isOutOfOperation(a) && clientAgency(a) === 'instinto' && (!operationalIds || operationalIds.has(a.id)))
       .sort((a, b) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
   }
   // Seleção guardada só neste navegador (null = todos os clientes).
@@ -8835,11 +8836,20 @@
   async function loadClientsFromBackend(){
     const banner = document.getElementById('backendOfflineBanner');
     try {
-      const res = await fetch(`${API_BASE_URL}/api/accounts`, { headers: authHeaders() });
-      if (res.status === 401) { logout(); return; } // sessão expirou, volta pro login
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const data = await res.json();
+      const headers = authHeaders();
+      // A lista completa fica só para a aba Desativados. O seletor usa a lista
+      // sem inativos, que é o padrão de GET /api/accounts.
+      const [allRes, opRes] = await Promise.all([
+        fetch(`${API_BASE_URL}/api/accounts?incluirInativos=1`, { headers }),
+        fetch(`${API_BASE_URL}/api/accounts`, { headers }),
+      ]);
+      if (allRes.status === 401 || opRes.status === 401) { logout(); return; }
+      if (!allRes.ok) throw new Error('HTTP ' + allRes.status);
+      if (!opRes.ok) throw new Error('HTTP ' + opRes.status);
+      const data = await allRes.json();
+      const operational = await opRes.json();
       rawAccountsById = Object.fromEntries(data.map(a => [a.id, a]));
+      operationalIds = new Set((Array.isArray(operational) ? operational : []).map(a => a.id));
       clientsMgmt = data.map(toMgmtShape);
       renderSidebarAndConnections(data.map(toConnShape));
       if (document.getElementById('wsMenu')?.classList.contains('open')) renderWsMenu(document.getElementById('wsSearch')?.value || '');

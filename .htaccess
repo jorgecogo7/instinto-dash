@@ -9,5 +9,8 @@
 # e abre um quadro do facebook.com (Embedded Signup). https: permanece
 # liberado para não cortar a API, imagens da Meta nem o Tag Manager.
 <IfModule mod_headers.c>
+  <Files "index.html">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </Files>
   Header set Content-Security-Policy "default-src 'self' https: data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://connect.facebook.net https://*.facebook.net https:; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src 'self' https: wss:; frame-src https://www.facebook.com https://web.facebook.com https://*.facebook.com https:; media-src 'self' https: blob: data:; worker-src 'self' blob:; frame-ancestors 'self'"
 </IfModule>
