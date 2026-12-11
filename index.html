@@ -251,6 +251,15 @@
   .cw-es{ display:flex; flex-direction:column; gap:8px; margin:0 0 14px; }
   .cw-es .btn-add{ width:100%; justify-content:center; }
   .cw-es .footnote{ border:none; padding:0; margin:0; }
+  .cw-qr{ display:flex; flex-direction:column; gap:8px; margin:0 0 16px; padding:0 0 14px; border-bottom:1px solid var(--line); }
+  .cw-qr .btn-add, .cw-qr .btn-cancel{ width:100%; justify-content:center; }
+  .cw-qr-warn{ font-size:12px; line-height:1.45; color:#f0b44c; background:rgba(240,180,76,0.08); border:1px solid rgba(240,180,76,0.3); border-radius:10px; padding:9px 12px; }
+  .cw-qr-img{ display:block; width:100%; max-width:280px; aspect-ratio:1/1; margin:4px auto; background:#fff; border-radius:12px; padding:8px; }
+  .cw-qr-code{ font-size:26px; font-weight:700; letter-spacing:3px; text-align:center; padding:8px; border:1px dashed var(--line); border-radius:10px; }
+  .cw-qr-row{ display:flex; gap:8px; }
+  .cw-qr-row .modal-input{ flex:1; min-width:0; }
+  .cw-qr-row .btn-cancel{ width:auto; white-space:nowrap; }
+  .cw-qr .footnote{ border:none; padding:0; margin:0; }
   .client-avatar{
     width:30px; height:30px; border-radius:9px;
     background: color-mix(in srgb, var(--g, var(--green)) 16%, transparent);
@@ -3473,6 +3482,28 @@
         </div>
         <div id="ccWaError" class="modal-error" style="display:none;"></div>
         <p class="footnote" style="border:none; padding:0; margin:0 0 12px;">API oficial da Meta (WhatsApp Cloud API). Copie os IDs do número no WhatsApp Manager, ou conecte o app do celular (coexistência). O token fica só no servidor (variável WHATSAPP_TOKEN no hPanel), nunca aqui. O cliente vê só se está conectado e o número.</p>
+        <div class="cw-qr" id="cwQr">
+          <div class="cw-qr-warn">⚠ <b>Conexão por QR code (não oficial).</b> Usa o mesmo caminho do WhatsApp Web, fora da API oficial da Meta. O WhatsApp pode bloquear o número, principalmente com muitas mensagens seguidas. Use só para atendimento normal, nada de disparo em massa.</div>
+          <div id="cwQrIdle">
+            <button type="button" class="btn-add" id="cwQrBtn" onclick="ccQrStart(false)">Conectar por QR code</button>
+          </div>
+          <div id="cwQrWait" style="display:none;">
+            <p class="footnote">No celular: WhatsApp Business › ⋮ (ou Configurações) › <b>Dispositivos conectados</b> › <b>Conectar dispositivo</b> e aponte a câmera para este QR.</p>
+            <img id="cwQrImg" class="cw-qr-img" alt="QR code do WhatsApp" style="display:none;">
+            <div id="cwQrCode" class="cw-qr-code" style="display:none;"></div>
+            <button type="button" class="btn-cancel" onclick="ccQrStart(true)">Gerar novo QR code</button>
+            <p class="footnote">Sem como escanear? Receba um código para digitar no celular (Dispositivos conectados › Conectar com número de telefone):</p>
+            <div class="cw-qr-row">
+              <input class="modal-input" id="cwQrPhone" inputmode="tel" maxlength="24" placeholder="55 11 96433-1403">
+              <button type="button" class="btn-cancel" onclick="ccQrPairing()">Receber código</button>
+            </div>
+          </div>
+          <div id="cwQrOn" style="display:none;">
+            <p class="footnote" id="cwQrOnText"></p>
+            <button type="button" class="btn-cancel cc-danger" onclick="ccQrLogout()">Desconectar</button>
+          </div>
+          <p class="footnote" id="cwQrStatus"></p>
+        </div>
         <div class="cw-es">
           <button type="button" class="btn-add" id="cwEsBtn" onclick="ccConnectWaCoex()">Conectar WhatsApp (coexistência)</button>
           <p class="footnote" id="cwEsStatus"></p>
@@ -15197,9 +15228,10 @@
     const wa = ccState.whatsapp || {};
     let msg = '';
     if (ccState.mock) msg = '🧪 Modo de teste: nenhuma mensagem sai de verdade e as conversas são de exemplo.';
+    else if (wa.disconnected && wa.disconnectEvent === 'qr_logged_out') msg = 'O WhatsApp por QR code foi desconectado no celular. Conecte de novo em "⚙ WhatsApp".';
     else if (wa.disconnected) msg = 'O WhatsApp foi desconectado na Meta (o app do celular saiu da coexistência). Conecte de novo.';
     else if (!wa.connected) msg = CLIENT_MODE ? 'O WhatsApp ainda não está conectado. Fale com a Instinto Digital para ligar o seu número.' : 'O WhatsApp deste cliente ainda não está conectado. Toque em "⚙ WhatsApp" para ligar o número.';
-    else if (wa.displayPhone) msg = `✅ WhatsApp conectado: ${wa.displayPhone}`;
+    else if (wa.displayPhone) msg = `✅ WhatsApp conectado${wa.mode === 'qr' && !CLIENT_MODE ? ' por QR code' : ''}: ${wa.displayPhone}`;
     el.style.display = msg ? 'block' : 'none';
     el.textContent = msg;
   }
@@ -15505,8 +15537,81 @@
       if (btn) btn.disabled = false;
     }
   }
+  /* ---- WhatsApp por QR code (não oficial) ---- */
+  const ccQr = { timer: null, busy: false };
+  function ccQrShow(id){ ['cwQrIdle','cwQrWait','cwQrOn'].forEach(x => { document.getElementById(x).style.display = x === id ? 'block' : 'none'; }); }
+  function ccQrMsg(t){ document.getElementById('cwQrStatus').textContent = t || ''; }
+  function ccQrRender(st){
+    st = st || {};
+    const img = document.getElementById('cwQrImg');
+    const code = document.getElementById('cwQrCode');
+    if (st.status === 'connected') {
+      ccQrShow('cwQrOn');
+      document.getElementById('cwQrOnText').textContent = `✅ Conectado por QR code: ${st.phone || ''}${st.name ? ` (${st.name})` : ''}`;
+      ccQrMsg('');
+      ccState.whatsapp = Object.assign({}, ccState.whatsapp || {}, { connected: true, disconnected: false, displayPhone: st.phone, mode: 'qr' });
+      ccWaNote();
+      if (ccConv.detail) ccRenderChat(false);
+      ccQrStopPoll();
+      return;
+    }
+    if (st.status === 'qr' || st.status === 'connecting' || st.status === 'pairing') {
+      ccQrShow('cwQrWait');
+      if (st.qr) { img.src = st.qr; img.style.display = 'block'; } else img.style.display = 'none';
+      code.style.display = st.pairingCode ? 'block' : 'none';
+      code.textContent = st.pairingCode || '';
+      ccQrMsg(st.error || (st.status === 'connecting' ? 'Conectando…' : (st.pairingCode ? 'Digite este código no celular.' : 'Aguardando a leitura do QR…')));
+      ccQrStartPoll();
+      return;
+    }
+    ccQrShow('cwQrIdle');
+    const wa = ccState.whatsapp || {};
+    if (wa.mode === 'qr' && wa.connected) ccQrMsg('O número está salvo como conectado, mas a sessão caiu. Toque em "Conectar por QR code" para reconectar.');
+    else ccQrMsg(st.error || '');
+    ccQrStopPoll();
+  }
+  function ccQrStartPoll(){
+    if (ccQr.timer) return;
+    ccQr.timer = setInterval(async () => {
+      if (document.getElementById('ccWaModal').style.display === 'none') return ccQrStopPoll();
+      try { ccQrRender(await ccApi('/whatsapp/qr')); } catch (e) { ccQrMsg(e.message); }
+    }, 3000);
+  }
+  function ccQrStopPoll(){ if (ccQr.timer) { clearInterval(ccQr.timer); ccQr.timer = null; } }
+  async function ccQrCall(path, body){
+    if (ccQr.busy) return;
+    ccQr.busy = true;
+    ccQrMsg('Gerando…');
+    try {
+      let r;
+      try { r = await ccApi(path, { method: 'POST', body: JSON.stringify(body) }); }
+      catch (e) {
+        if (!/API oficial/.test(e.message) || !confirm(`${e.message}\n\nTrocar este cliente para QR code?`)) throw e;
+        r = await ccApi(path, { method: 'POST', body: JSON.stringify({ ...body, replace: true }) });
+      }
+      ccQrRender(r);
+    } catch (e) { ccQrMsg(e.message); }
+    finally { ccQr.busy = false; }
+  }
+  function ccQrStart(fresh){ return ccQrCall('/whatsapp/qr/start', { fresh: !!fresh }); }
+  function ccQrPairing(){
+    const phone = document.getElementById('cwQrPhone').value.trim();
+    if (!phone) { ccQrMsg('Digite o número com DDI e DDD.'); return; }
+    return ccQrCall('/whatsapp/qr/pairing', { phone });
+  }
+  async function ccQrLogout(){
+    if (!confirm('Desconectar o WhatsApp por QR code? As conversas continuam salvas, mas novas mensagens deixam de chegar.')) return;
+    try {
+      ccQrRender(await ccApi('/whatsapp/qr/logout', { method: 'POST', body: '{}' }));
+      ccState.whatsapp = { connected: false, disconnected: false, displayPhone: null, mode: null };
+      ccWaNote();
+      if (ccConv.detail) ccRenderChat(false);
+    } catch (e) { ccQrMsg(e.message); }
+  }
   function ccOpenWa(){
     const wa = ccState.whatsapp || {};
+    ccQrShow('cwQrIdle'); ccQrMsg('');
+    ccApi('/whatsapp/qr').then(ccQrRender).catch(() => {});
     document.getElementById('cwPhoneId').value = wa.phoneNumberId || '';
     document.getElementById('cwWaba').value = wa.wabaId || '';
     document.getElementById('cwDisplay').value = wa.displayPhone || '';

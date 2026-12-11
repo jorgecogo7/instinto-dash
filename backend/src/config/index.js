@@ -65,6 +65,8 @@ module.exports = {
     apiVersion: process.env.WHATSAPP_API_VERSION || process.env.META_API_VERSION || 'v23.0',
     // ID da configuração do Embedded Signup. Não é segredo (o painel precisa dele).
     esConfigId: process.env.WHATSAPP_ES_CONFIG_ID || '',
+    // WhatsApp por QR code (não oficial): pasta da sessão, fora do deploy. Padrão ~/sid-data/whatsapp-qr.
+    qrDir: process.env.WHATSAPP_QR_DIR || '',
   },
 
   // Módulo Campanhas (criar campanhas na Meta/Google a partir do sistema).

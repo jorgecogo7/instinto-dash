@@ -119,6 +119,19 @@ function buildRouter(resolve, { admin }) {
   if (admin) {
     // Só a agência liga o número (os IDs da conta da Meta são internos).
     router.put('/whatsapp', wrap(async (req, res) => res.json(await crm.saveWhatsappConfig(cid(req), req.body))));
+    // WhatsApp por QR code (não oficial, só a agência). O QR volta como data URL.
+    const qr = require('../services/whatsappQr');
+    router.get('/whatsapp/qr', wrap(async (req, res) => res.json(qr.getStatus(cid(req)))));
+    router.post('/whatsapp/qr/start', wrap(async (req, res) => {
+      const b = req.body || {};
+      res.json(await qr.start(cid(req), { replace: b.replace === true, fresh: b.fresh === true }));
+    }));
+    router.post('/whatsapp/qr/pairing', wrap(async (req, res) => {
+      const b = req.body || {};
+      if (!b.phone) return res.status(400).json({ error: 'Digite o número do WhatsApp.' });
+      res.json(await qr.start(cid(req), { phone: String(b.phone), replace: b.replace === true }));
+    }));
+    router.post('/whatsapp/qr/logout', wrap(async (req, res) => res.json(await qr.logout(cid(req)))));
     // Modo de teste: simula uma mensagem chegando, pelo mesmo caminho do webhook.
     router.post('/whatsapp/simulate', wrap(async (req, res) => {
       if (!wa.isMock()) return res.status(404).json({ error: 'Disponível só em modo de teste.' });
