@@ -2,6 +2,8 @@
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteRule ^f/([A-Za-z0-9-]+)/?$ form.html?f=$1 [L,QSA]
+  # Páginas públicas exigidas pela Meta (app Dash Instinto), sem o .html no link
+  RewriteRule ^(privacidade|termos|exclusao-de-dados)/?$ $1.html [L]
 </IfModule>
 
 # O painel é uma página com script e estilo no próprio HTML. O botão

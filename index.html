@@ -2504,7 +2504,7 @@
       </section>
       <section class="nav-group cnav-crm" data-group="crm" style="--g:var(--pink)">
         <button type="button" class="nav-group-btn" onclick="sbToggleGroup('crm')" aria-expanded="false">
-          <span class="nav-dot"></span><span class="nav-group-label">CRM</span><span class="nav-group-count">5</span>
+          <span class="nav-dot"></span><span class="nav-group-label">CRM</span><span class="nav-group-count">6</span>
           <svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
         </button>
         <nav class="nav">
@@ -2513,6 +2513,7 @@
           <div class="nav-item cnav cnav-crm" data-ctab="crm-contatos" data-tip="Contatos" onclick="wsGo('crm-contatos')"><span class="nav-tile" aria-hidden="true">👤</span><span class="nav-label">Contatos</span></div>
           <div class="nav-item cnav cnav-crm" data-ctab="crm-etiquetas" data-tip="Etiquetas" onclick="wsGo('crm-etiquetas')"><span class="nav-tile" aria-hidden="true">🏷️</span><span class="nav-label">Etiquetas</span></div>
           <div class="nav-item cnav cnav-crm" data-ctab="crm-relatorios" data-tip="Relatórios" onclick="wsGo('crm-relatorios')"><span class="nav-tile" aria-hidden="true">📊</span><span class="nav-label">Relatórios</span></div>
+          <div class="nav-item cnav cnav-crm" data-ctab="crm-modelos" data-tip="Modelos de mensagem" onclick="wsGo('crm-modelos')"><span class="nav-tile" aria-hidden="true">📋</span><span class="nav-label">Modelos de mensagem</span></div>
         </nav>
       </section>
       <section class="nav-group cnav-admin" data-group="gestao" style="--g:var(--purple)">
@@ -3150,6 +3151,7 @@
         <button type="button" class="cc-tab" data-pane="contatos" onclick="wsGo('crm-contatos')">👤 Contatos</button>
         <button type="button" class="cc-tab" data-pane="etiquetas" onclick="wsGo('crm-etiquetas')">🏷️ Etiquetas</button>
         <button type="button" class="cc-tab" data-pane="relatorios" onclick="wsGo('crm-relatorios')">📊 Relatórios</button>
+        <button type="button" class="cc-tab" data-pane="modelos" onclick="wsGo('crm-modelos')">📋 Modelos de mensagem</button>
       </div>
       <div id="ccAdminNote" class="cc-admin-note" style="display:none;"></div>
       <div id="ccError" class="offline-banner" style="display:none;"></div>
@@ -3261,6 +3263,20 @@
           <table class="cc-table cc-tags-table">
             <thead><tr><th>Etiqueta</th><th>Significado no funil</th><th>Em uso</th><th class="cc-th-act">Ações</th></tr></thead>
             <tbody id="ccTagBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Modelos de mensagem (WhatsApp) -->
+      <div class="cc-pane" id="ccPaneModelos">
+        <div class="cc-toolbar">
+          <p class="cc-help">Modelos são as mensagens que a Meta precisa aprovar antes do envio. Eles servem para falar com um contato depois das 24h da última mensagem dele. Todo modelo novo vai para a análise da Meta e aparece aqui como <b>Em análise</b> até ser aprovado ou recusado.</p>
+        </div>
+        <div id="ccTplNote" class="cc-admin-note" style="display:none;"></div>
+        <div class="cc-table-wrap">
+          <table class="cc-table">
+            <thead><tr><th>Nome</th><th>Categoria</th><th>Idioma</th><th>Mensagem</th><th>Situação</th></tr></thead>
+            <tbody id="ccTplBody"></tbody>
           </table>
         </div>
       </div>
@@ -3468,6 +3484,37 @@
           <div class="modal-actions">
             <button type="button" class="btn-cancel" onclick="ccCloseModal('ccTagModal')">Cancelar</button>
             <button type="submit" class="btn-add" id="cgSave">Salvar</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="drawer-overlay" id="ccTplModal" onclick="if(event.target===this) ccCloseModal('ccTplModal')">
+      <div class="modal-box" style="width:520px;">
+        <div class="modal-head">
+          <h3>Novo modelo de mensagem</h3>
+          <button type="button" class="modal-close" onclick="ccCloseModal('ccTplModal')">✕</button>
+        </div>
+        <div id="ccTplError" class="modal-error" style="display:none;"></div>
+        <form onsubmit="ccSaveTemplate(event)">
+          <label class="modal-label">Nome do modelo *</label>
+          <input class="modal-input" id="ctName" maxlength="512" required placeholder="ex: boas_vindas" oninput="this.value=this.value.toLowerCase().replace(/[^a-z0-9_]/g,'_')">
+          <div style="display:flex; gap:10px;">
+            <div style="flex:1;"><label class="modal-label">Categoria *</label>
+              <select class="modal-input" id="ctCategory"><option value="UTILITY">Utilidade</option><option value="MARKETING">Marketing</option></select></div>
+            <div style="flex:1;"><label class="modal-label">Idioma *</label>
+              <select class="modal-input" id="ctLanguage"><option value="pt_BR">Português (BR)</option><option value="en_US">Inglês (EUA)</option><option value="es">Espanhol</option></select></div>
+          </div>
+          <label class="modal-label">Cabeçalho (opcional)</label>
+          <input class="modal-input" id="ctHeader" maxlength="60" placeholder="ex: Instinto Digital">
+          <label class="modal-label">Mensagem *</label>
+          <textarea class="modal-input" id="ctBody" maxlength="1024" rows="4" required placeholder="Olá {{1}}, tudo bem? Recebemos seu contato e vamos te responder por aqui." oninput="ccTplVars()"></textarea>
+          <div id="ctVars"></div>
+          <label class="modal-label">Rodapé (opcional)</label>
+          <input class="modal-input" id="ctFooter" maxlength="60" placeholder="ex: Responda SAIR para não receber mais">
+          <div class="modal-actions">
+            <button type="button" class="btn-cancel" onclick="ccCloseModal('ccTplModal')">Cancelar</button>
+            <button type="submit" class="btn-add" id="ctSave">Enviar para análise da Meta</button>
           </div>
         </form>
       </div>
@@ -6913,7 +6960,7 @@
   const NAV_PERIOD_KEY = 'instintoDashPeriodo';
   const NAV_AGENCY_VIEWS = ['today', 'overview', 'alerts', 'meta', 'google', 'instagram', 'connections', 'clients', 'cs', 'crm', 'forms', 'reports'];
   const NAV_CLIENT_TABS = ['overview', 'social', 'insights', 'contract', 'history', 'integrations', 'access', 'reports', 'campaigns', 'analysis',
-    'forms', 'crm', 'crm-conversas', 'crm-contatos', 'crm-etiquetas', 'crm-relatorios'];
+    'forms', 'crm', 'crm-conversas', 'crm-contatos', 'crm-etiquetas', 'crm-relatorios', 'crm-modelos'];
   const NAV_PRESETS = [7, 14, 30, 90];
   const NAV = { ready: false, timer: null, replaceNext: true, period: null, metaPeriod: null, cdTab: 'overview', allowed: [], defaultTab: 'overview', boot: null, lastHash: '', lastApplied: null };
 
@@ -14017,13 +14064,14 @@
   const CC_COLOR_VAR = { gray:'var(--text-dim)', red:'var(--red)', orange:'var(--flame)', amber:'var(--amber)', green:'var(--green)', teal:'var(--teal)', blue:'var(--blue)', purple:'var(--purple)', pink:'var(--pink)' };
   const CC_COLOR_NAME = { gray:'Cinza', red:'Vermelho', orange:'Laranja', amber:'Âmbar', green:'Verde', teal:'Turquesa', blue:'Azul', purple:'Roxo', pink:'Rosa' };
   const CC_SOURCES = { form:'📝 Formulário', instant_form:'📋 Formulário instantâneo', campaign:'📣 Campanha', whatsapp:'💬 WhatsApp', manual:'✍️ Manual', import:'⬆ Importação' };
-  const CC_PANES = { 'crm':'funil', 'crm-conversas':'conversas', 'crm-contatos':'contatos', 'crm-etiquetas':'etiquetas', 'crm-relatorios':'relatorios' };
+  const CC_PANES = { 'crm':'funil', 'crm-conversas':'conversas', 'crm-contatos':'contatos', 'crm-etiquetas':'etiquetas', 'crm-relatorios':'relatorios', 'crm-modelos':'modelos' };
   const CC_SUB = {
     funil: 'Seus negócios em um só lugar, do primeiro contato até a venda.',
     conversas: 'Atenda o WhatsApp sem sair do CRM.',
     contatos: 'Todas as pessoas que já entraram no seu CRM.',
     etiquetas: 'Organize contatos e negócios com etiquetas.',
     relatorios: 'Como o seu funil está indo no período.',
+    modelos: 'Modelos de mensagem do WhatsApp, analisados e aprovados pela Meta.',
   };
   const ccC = c => CC_COLOR_VAR[c] || CC_COLOR_VAR.gray;
   const ccNewState = clientId => ({ clientId, funnels: [], stages: [], funnelId: null, deals: [], tags: [], me: '', role: '', whatsapp: null, mock: false, loaded: false });
@@ -14171,7 +14219,7 @@
     document.getElementById('ccTitle').textContent = CLIENT_MODE ? 'CRM' : `CRM · ${name}`;
     document.getElementById('ccSub').textContent = CC_SUB[pane];
     document.querySelectorAll('#ccTabs .cc-tab').forEach(b => b.classList.toggle('active', b.dataset.pane === pane));
-    const paneIds = { funil:'ccPaneFunil', conversas:'ccPaneConversas', contatos:'ccPaneContatos', etiquetas:'ccPaneEtiquetas', relatorios:'ccPaneRelatorios' };
+    const paneIds = { funil:'ccPaneFunil', conversas:'ccPaneConversas', contatos:'ccPaneContatos', etiquetas:'ccPaneEtiquetas', relatorios:'ccPaneRelatorios', modelos:'ccPaneModelos' };
     Object.entries(paneIds).forEach(([k, id]) => document.getElementById(id).classList.toggle('active', k === pane));
     const note = document.getElementById('ccAdminNote');
     if (!CLIENT_MODE && !visOf(rawAccountsById[WS]).crm) {
@@ -14192,11 +14240,13 @@
     else if (pane === 'contatos') ccLoadContacts();
     else if (pane === 'etiquetas') ccLoadTags();
     else if (pane === 'relatorios') ccLoadReport();
+    else if (pane === 'modelos') ccLoadTemplates();
   }
   function ccTopActions(){
     const el = document.getElementById('ccTopActions');
     let h = '';
     if (ccPane === 'funil') h = `${!CLIENT_MODE && ccState.mock ? '<button type="button" class="btn-cancel" onclick="ccSimulateInstant()">🧪 Simular Instant Form</button>' : ''}<button type="button" class="btn-cancel" onclick="ccOpenStages()">⚙ Editar funil</button><button type="button" class="btn-add" onclick="ccOpenDeal(null)">+ Novo negócio</button>`;
+    else if (ccPane === 'modelos') h = '<button type="button" class="btn-cancel" onclick="ccLoadTemplates()">↻ Atualizar situação</button><button type="button" class="btn-add" id="ccTplNewBtn" onclick="ccOpenTemplate()">+ Novo modelo</button>';
     else if (ccPane === 'conversas' && !CLIENT_MODE) h = `${ccState.mock ? '<button type="button" class="btn-cancel" onclick="ccSimulate()">🧪 Simular mensagem</button>' : ''}<button type="button" class="btn-cancel" onclick="ccOpenWa()">⚙ WhatsApp</button>`;
     el.innerHTML = h;
     el.style.display = h ? '' : 'none';
@@ -15063,6 +15113,83 @@
       await ccLoad();
       await ccLoadTags();
     } catch (e) { ccError(e.message); }
+  }
+
+  /* ---- Modelos de mensagem (WhatsApp) ---- */
+  // Lista e cria modelos na conta do WhatsApp (WABA) do cliente: GET/POST /<waba>/message_templates no servidor.
+  let ccTemplates = [];
+  const CC_TPL_STATUS = { APPROVED:['Aprovado','var(--green)'], PENDING:['Em análise','var(--amber)'], REJECTED:['Recusado','var(--red)'], PAUSED:['Pausado','var(--text-dim)'], DISABLED:['Desativado','var(--text-dim)'], IN_APPEAL:['Em recurso','var(--amber)'] };
+  const CC_TPL_CAT = { UTILITY:'Utilidade', MARKETING:'Marketing', AUTHENTICATION:'Autenticação' };
+  const CC_TPL_LANG = { pt_BR:'Português (BR)', en_US:'Inglês (EUA)', es:'Espanhol' };
+  async function ccLoadTemplates(){
+    const note = document.getElementById('ccTplNote');
+    try {
+      const data = await ccApi('/templates');
+      ccTemplates = data.templates || [];
+      note.style.display = data.mock ? 'block' : 'none';
+      note.textContent = data.mock ? 'Modo de teste: os modelos ficam só no sistema e não vão para a Meta.' : '';
+      ccError('');
+    } catch (e) {
+      ccTemplates = [];
+      note.style.display = 'block';
+      note.textContent = e.message;
+    }
+    ccRenderTemplates();
+  }
+  function ccRenderTemplates(){
+    const body = document.getElementById('ccTplBody');
+    if (!ccTemplates.length) { body.innerHTML = '<tr><td colspan="5" class="cc-dim" style="text-align:center; padding:28px;">Nenhum modelo ainda. Clique em + Novo modelo.</td></tr>'; return; }
+    body.innerHTML = ccTemplates.map(t => {
+      const st = CC_TPL_STATUS[t.status] || [t.status, 'var(--text-dim)'];
+      const text = [t.header ? `<b>${escapeHtml(t.header)}</b>` : '', escapeHtml(t.body), t.footer ? `<span class="cc-dim">${escapeHtml(t.footer)}</span>` : ''].filter(Boolean).join('<br>');
+      return `<tr>
+        <td class="cc-td-name">${escapeHtml(t.name)}</td>
+        <td data-l="Categoria">${escapeHtml(CC_TPL_CAT[t.category] || t.category)}</td>
+        <td data-l="Idioma">${escapeHtml(CC_TPL_LANG[t.language] || t.language)}</td>
+        <td data-l="Mensagem" style="max-width:420px; white-space:pre-wrap;">${text}</td>
+        <td data-l="Situação"><span class="cc-tag c" style="--cc-c:${st[1]}; font-size:12px; padding:3px 10px;"><span class="cc-sw"></span>${escapeHtml(st[0])}</span>${t.rejectedReason ? `<div class="cc-dim" style="font-size:12px;">${escapeHtml(t.rejectedReason)}</div>` : ''}</td>
+      </tr>`;
+    }).join('');
+  }
+  function ccTplVarNums(){
+    const txt = document.getElementById('ctBody').value;
+    return [...new Set([...txt.matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map(m => Number(m[1])))].sort((a, b) => a - b);
+  }
+  function ccTplVars(){
+    const el = document.getElementById('ctVars');
+    const prev = {};
+    el.querySelectorAll('input[data-n]').forEach(i => { prev[i.dataset.n] = i.value; });
+    el.innerHTML = ccTplVarNums().map(n => `<label class="modal-label">Exemplo para {{${n}}} *</label><input class="modal-input" data-n="${n}" maxlength="200" required value="${escapeAttr(prev[n] || '')}" placeholder="ex: Ana">`).join('');
+  }
+  function ccOpenTemplate(){
+    ccMsgEl('ccTplError', '');
+    ['ctName', 'ctHeader', 'ctBody', 'ctFooter'].forEach(id => { document.getElementById(id).value = ''; });
+    document.getElementById('ctCategory').value = 'UTILITY';
+    document.getElementById('ctLanguage').value = 'pt_BR';
+    ccTplVars();
+    ccOpenModal('ccTplModal');
+    setTimeout(() => document.getElementById('ctName').focus(), 300);
+  }
+  async function ccSaveTemplate(ev){
+    ev.preventDefault();
+    const examples = [...document.querySelectorAll('#ctVars input[data-n]')].map(i => i.value.trim());
+    const body = {
+      name: document.getElementById('ctName').value.trim(),
+      category: document.getElementById('ctCategory').value,
+      language: document.getElementById('ctLanguage').value,
+      header: document.getElementById('ctHeader').value.trim(),
+      body: document.getElementById('ctBody').value.trim(),
+      footer: document.getElementById('ctFooter').value.trim(),
+      examples,
+    };
+    const btn = document.getElementById('ctSave');
+    btn.disabled = true;
+    try {
+      await ccApi('/templates', { method: 'POST', body: JSON.stringify(body) });
+      ccCloseModal('ccTplModal');
+      await ccLoadTemplates();
+    } catch (e) { ccMsgEl('ccTplError', e.message); }
+    finally { btn.disabled = false; }
   }
 
   /* ---- Relatórios ---- */

@@ -1,6 +1,8 @@
 const express = require('express');
 const crm = require('../services/crmService');
 const wa = require('../services/whatsappService');
+const waTemplates = require('../services/waTemplates');
+const clientHistory = require('../lib/clientHistory');
 const accountsStore = require('../data/accountsStore');
 const attribution = require('../lib/attribution');
 const { visibilityOf } = require('../lib/clientAccess');
@@ -114,6 +116,18 @@ function buildRouter(resolve, { admin }) {
   }));
   router.post('/conversations/:convId/messages', wrap(async (req, res) => {
     res.status(201).json(await wa.sendMessage(cid(req), req.params.convId, req.body && req.body.text, req.crmActor));
+  }));
+
+  /* ---- Modelos de mensagem do WhatsApp (whatsapp_business_management) ---- */
+  router.get('/templates', wrap(async (req, res) => res.json({ templates: await waTemplates.listTemplates(cid(req)), mock: wa.isMock() })));
+  router.post('/templates', wrap(async (req, res) => {
+    const t = await waTemplates.createTemplate(cid(req), req.body);
+    await clientHistory.systemChange(cid(req), {
+      platform: 'meta',
+      type: 'configuracao',
+      description: `Criou o modelo de mensagem do WhatsApp "${t.name}" (${t.category}, ${t.language}), enviado para análise da Meta. Por: ${req.crmActor.name}.`,
+    });
+    res.status(201).json(t);
   }));
 
   if (admin) {
