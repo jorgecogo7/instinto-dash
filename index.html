@@ -15447,11 +15447,11 @@
     return ccEs.configured;
   }
   async function ccWaitEsIds(){
-    for (let i = 0; i < 20; i++) {
-      if (ccEs.wabaId && ccEs.phoneNumberId) return true;
+    for (let i = 0; i < 40; i++) {
+      if (ccEs.wabaId) return true;
       await new Promise(r => setTimeout(r, 150));
     }
-    return !!(ccEs.wabaId && ccEs.phoneNumberId);
+    return !!ccEs.wabaId;
   }
   async function ccConnectWaCoex(){
     const btn = document.getElementById('cwEsBtn');
@@ -15469,7 +15469,7 @@
           config_id: ccEs.configId,
           response_type: 'code',
           override_default_response_type: true,
-          extras: { setup: {}, featureType: 'whatsapp_business_app_onboarding', sessionInfoVersion: '3' },
+          extras: { setup: {}, version: 'v4', featureType: 'whatsapp_business_app_onboarding', sessionInfoVersion: '3' },
         });
       }).then(async (response) => {
         const code = response && response.authResponse && response.authResponse.code;
@@ -15482,7 +15482,7 @@
         const res = await fetch(`${API_BASE_URL}/api/whatsapp/embedded-signup`, {
           method: 'POST',
           headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-          body: JSON.stringify({ accountId, code, wabaId: ccEs.wabaId, phoneNumberId: ccEs.phoneNumberId }),
+          body: JSON.stringify({ accountId, code, wabaId: ccEs.wabaId, ...(ccEs.phoneNumberId ? { phoneNumberId: ccEs.phoneNumberId } : {}) }),
         });
         if (res.status === 401) { logout(); return; }
         const data = await res.json().catch(() => ({}));
