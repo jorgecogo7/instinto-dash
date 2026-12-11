@@ -58,7 +58,7 @@ test('a tela esconde o histórico no link e no login do cliente', () => {
   assert.equal(html.includes('SID_AGENT_LOG_TOKEN'), false);
   assert.match(serverSrc, /app\.use\('\/api\/agentes', require\('\.\/routes\/agentHistory'\)\)/);
   assert.equal(/requireAdminAuth,\s*require\('\.\/routes\/agentHistory'\)/.test(serverSrc), false);
-  assert.match(serverSrc, /2026-12-11-historico-mudancas/);
+  assert.match(serverSrc, /2026-12-11-whatsapp-es-v4/);
   assert.match(serverSrc, /deactivateAbmix\(accountsStore\)/);
 });
 

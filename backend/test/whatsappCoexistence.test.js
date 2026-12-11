@@ -264,6 +264,59 @@ serial('embedded signup não chama /register e não guarda o token de 60 dias', 
   }
 });
 
+serial('coexistência só com waba_id: busca o número da conta, não chama /register e o front manda version v4', async () => {
+  const db = installMemory();
+  const prev = { appId: config.meta.appId, appSecret: config.meta.appSecret, getById: accountsStore.getById };
+  const calls = [];
+  const origFetch = global.fetch;
+  let numbers = [
+    { id: '111', display_phone_number: '+55 11 90000-0001', is_on_biz_app: false, platform_type: 'CLOUD_API' },
+    { id: PHONE_ID, display_phone_number: '+55 11 96433-1403', is_on_biz_app: true, platform_type: 'CLOUD_API' },
+  ];
+  config.meta.appId = 'app-test';
+  config.meta.appSecret = 'secret-test';
+  accountsStore.getById = async (id) => (id === CLIENT ? { id: CLIENT, name: 'Cliente' } : null);
+  global.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    calls.push({ url: u, method: opts.method || 'GET', body: opts.body ? String(opts.body) : '' });
+    const json = (data, status = 200) => ({ ok: status < 300, status, json: async () => data });
+    if (u.includes('/oauth/access_token')) return json({ access_token: 'biz-token-test' });
+    if (u.includes('/subscribed_apps')) return json({ success: true });
+    if (u.includes('/phone_numbers')) return json({ data: numbers });
+    if (u.includes('/smb_app_data')) return json({ request_id: 'req-2' });
+    return json({ error: { message: 'inesperado', code: 1 } }, 500);
+  };
+  try {
+    const out = await wa.completeEmbeddedSignup({ accountId: CLIENT, code: 'code-test', wabaId: '999' });
+    assert.equal(out.whatsapp.phoneNumberId, PHONE_ID);
+    assert.equal(out.whatsapp.displayPhone, '+55 11 96433-1403');
+    assert.equal(out.sync.history.ok, true);
+    assert.equal(calls.some((c) => c.url.includes('/register')), false);
+    assert.ok(calls.some((c) => c.method === 'GET' && c.url.includes('/999/phone_numbers')));
+    assert.ok(calls.filter((c) => c.url.includes('/smb_app_data')).every((c) => c.url.includes(`/${PHONE_ID}/`)));
+    assert.equal(db.numbers.get(PHONE_ID), CLIENT);
+
+    // Mais de um número no app Business: não adivinha.
+    numbers = numbers.map((n) => ({ ...n, is_on_biz_app: true }));
+    await assert.rejects(() => wa.completeEmbeddedSignup({ accountId: CLIENT, code: 'c2', wabaId: '999' }), /mais de um número/);
+    // Conta sem números ainda.
+    numbers = [];
+    await assert.rejects(() => wa.completeEmbeddedSignup({ accountId: CLIENT, code: 'c3', wabaId: '999' }), /nenhum número/);
+    // Sem waba_id continua sendo erro.
+    await assert.rejects(() => wa.completeEmbeddedSignup({ accountId: CLIENT, code: 'c4' }), /Faltou/);
+  } finally {
+    config.meta.appId = prev.appId;
+    config.meta.appSecret = prev.appSecret;
+    accountsStore.getById = prev.getById;
+    global.fetch = origFetch;
+  }
+  const fs = require('node:fs');
+  const html = fs.readFileSync(require('node:path').join(__dirname, '..', '..', 'index.html'), 'utf8');
+  assert.match(html, /extras: \{ setup: \{\}, version: 'v4', featureType: 'whatsapp_business_app_onboarding', sessionInfoVersion: '3' \}/);
+  assert.match(html, /FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING/);
+  assert.match(html, /if \(ccEs\.wabaId\) return true;/);
+});
+
 serial('sincronização de contatos do app grava nome e telefone', async () => {
   const db = installMemory();
   db.numbers.set(PHONE_ID, CLIENT);

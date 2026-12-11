@@ -628,12 +628,29 @@ async function runSmbSync(phoneNumberId, token, syncType) {
   return { ok: true, syncType, requestId };
 }
 
+// No evento FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING a Meta manda só o waba_id (sem phone_number_id).
+// Então lemos os números da conta (GET /<waba>/phone_numbers) e escolhemos o que está no app Business.
+async function pickPhoneNumber(waba, token, wantedId) {
+  const list = await graphCall('GET', `${encodeURIComponent(waba)}/phone_numbers?fields=id,display_phone_number,verified_name,is_on_biz_app,platform_type&limit=50`, token);
+  if (!list.ok) graphFail('lista de números', list.error, list.status);
+  const rows = Array.isArray(list.data && list.data.data) ? list.data.data : [];
+  if (wantedId) {
+    const hit = rows.find((r) => String(r.id) === wantedId);
+    return hit ? { id: wantedId, displayPhone: str(hit.display_phone_number, 40) || null } : { id: wantedId, displayPhone: null };
+  }
+  if (!rows.length) throw new CrmError(409, 'A Meta ainda não mostra nenhum número nessa conta do WhatsApp. Tente de novo em instantes.');
+  const onApp = rows.filter((r) => r.is_on_biz_app === true);
+  const pool = onApp.length ? onApp : (rows.length === 1 ? rows : []);
+  if (pool.length !== 1) throw new CrmError(409, 'Achei mais de um número nessa conta do WhatsApp e não sei qual conectar. Fale com o suporte.');
+  return { id: String(pool[0].id), displayPhone: str(pool[0].display_phone_number, 40) || null };
+}
+
 async function completeEmbeddedSignup({ accountId, code, wabaId, phoneNumberId }) {
   const id = str(accountId, 191);
   const authCode = str(code, 2048);
   const waba = str(wabaId, 64).replace(/\D/g, '');
-  const phoneId = str(phoneNumberId, 64).replace(/\D/g, '');
-  if (!id || !authCode || !waba || !phoneId) throw new CrmError(400, 'Faltou a conta, o código ou os IDs da Meta.');
+  const givenPhoneId = str(phoneNumberId, 64).replace(/\D/g, '');
+  if (!id || !authCode || !waba) throw new CrmError(400, 'Faltou a conta, o código ou o ID da conta do WhatsApp.');
   const account = await accountsStore.getById(id);
   if (!account) throw new CrmError(404, 'Cliente não encontrado.');
   if (!config.meta.appId || !config.meta.appSecret) throw new CrmError(503, 'A conexão com a Meta ainda não foi configurada no servidor.');
@@ -642,10 +659,14 @@ async function completeEmbeddedSignup({ accountId, code, wabaId, phoneNumberId }
   const subscribed = await graphCall('POST', `${encodeURIComponent(waba)}/subscribed_apps`, businessToken, {});
   if (!subscribed.ok) graphFail('inscrição do app', subscribed.error, subscribed.status);
 
-  let displayPhone = null;
-  const phoneInfo = await graphCall('GET', `${encodeURIComponent(phoneId)}?fields=display_phone_number,verified_name`, businessToken);
-  if (phoneInfo.ok && phoneInfo.data) displayPhone = str(phoneInfo.data.display_phone_number, 40) || null;
-  else console.warn('WhatsApp coexistência: não li o número exibido', phoneInfo.error && phoneInfo.error.code);
+  const picked = await pickPhoneNumber(waba, businessToken, givenPhoneId);
+  const phoneId = picked.id;
+  let displayPhone = picked.displayPhone;
+  if (!displayPhone) {
+    const phoneInfo = await graphCall('GET', `${encodeURIComponent(phoneId)}?fields=display_phone_number,verified_name`, businessToken);
+    if (phoneInfo.ok && phoneInfo.data) displayPhone = str(phoneInfo.data.display_phone_number, 40) || null;
+    else console.warn('WhatsApp coexistência: não li o número exibido', phoneInfo.error && phoneInfo.error.code);
+  }
 
   const contacts = await runSmbSync(phoneId, businessToken, 'smb_app_state_sync');
   const history = await runSmbSync(phoneId, businessToken, 'history');

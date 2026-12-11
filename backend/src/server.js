@@ -159,7 +159,7 @@ app.post('/api/sync', requireAdminAuth, async (req, res) => {
   }
 });
 
-const RELEASE = '2026-12-11-historico-mudancas';
+const RELEASE = '2026-12-11-whatsapp-es-v4';
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',
