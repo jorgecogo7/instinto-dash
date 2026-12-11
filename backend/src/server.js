@@ -159,7 +159,7 @@ app.post('/api/sync', requireAdminAuth, async (req, res) => {
   }
 });
 
-const RELEASE = '2026-12-11-whatsapp-es-v4';
+const RELEASE = '2026-12-11-whatsapp-qr';
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',
@@ -249,6 +249,10 @@ app.listen(config.port, () => {
   console.log(`Modo mock: ${config.useMockData ? 'ativado (dados de exemplo)' : 'desativado'}`);
   console.log(`Login configurado: ${config.auth.username ? 'sim' : 'não (defina ADMIN_USERNAME/ADMIN_PASSWORD_HASH)'}`);
   runAbmixDeactivation();
+  // WhatsApp por QR code: reabre as sessões salvas (a Hostinger reinicia o app a cada deploy).
+  setTimeout(() => {
+    require('./services/whatsappQr').restoreAll().catch((err) => console.error('WhatsApp QR: restauração falhou:', err && err.message));
+  }, 8 * 1000);
   setTimeout(runBackgroundSync, 10 * 1000);
   setInterval(runBackgroundSync, SYNC_INTERVAL_MS);
   setTimeout(runContractAutoRenew, 15 * 1000);

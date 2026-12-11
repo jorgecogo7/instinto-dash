@@ -163,6 +163,7 @@ async function receiveInbound(clientId, input) {
     at: ts, status: opts.status || (direction === 'out' ? 'sent' : 'received'), waId: opts.waId || null,
     by: opts.by || null,
   };
+  if (opts.channel) msg.channel = opts.channel;
   const isNew = await crmStore.addMessage(clientId, msg);
   if (!isNew) return { duplicate: true, contact, conversation: conv };
   const nextMs = Date.parse(ts);
@@ -483,7 +484,9 @@ async function getConversation(clientId, id, { markRead } = {}) {
   const [messages, contact, deal] = await Promise.all([
     crmStore.listMessages(clientId, id), crmStore.getContact(clientId, conv.contactId), dealForContact(clientId, conv.contactId),
   ]);
-  const windowOpen = !!conv.lastInboundAt && Date.now() - new Date(conv.lastInboundAt).getTime() < WINDOW_MS;
+  let windowOpen = !!conv.lastInboundAt && Date.now() - new Date(conv.lastInboundAt).getTime() < WINDOW_MS;
+  // QR code (não oficial) não tem a janela de 24h da Meta.
+  if (!windowOpen && (await isQrClient(clientId))) windowOpen = true;
   if (contact) contact.origin = (await crm.originsFor(clientId, [contact.attribution]))[0];
   return { conversation: conv, messages, contact, deal: deal ? { id: deal.id, stageId: deal.stageId, funnelId: deal.funnelId || null, value: deal.value, name: deal.name } : null, windowOpen };
 }
@@ -499,6 +502,11 @@ async function updateConversation(clientId, id, input) {
   }
   await crmStore.saveConversation(clientId, conv);
   return conv;
+}
+
+async function isQrClient(clientId) {
+  const settings = await crm.getSettings(clientId);
+  return !!(settings.whatsapp && settings.whatsapp.mode === 'qr' && !settings.whatsapp.disconnected);
 }
 
 async function callGraph(phoneNumberId, payload) {
@@ -523,11 +531,19 @@ async function sendMessage(clientId, convId, text, actor) {
   const conv = await crmStore.getConversation(clientId, convId);
   if (!conv) throw new CrmError(404, 'Conversa não encontrada.');
   const contact = await crmStore.getContact(clientId, conv.contactId);
-  if (!contact || !contact.phone) throw new CrmError(400, 'Este contato não tem telefone.');
+  const qrMode = await isQrClient(clientId);
+  const lidTarget = qrMode && contact && !contact.phone && /^lid:\d+$/.test(String(contact.userId || '')) ? contact.userId : null;
+  if (!contact || (!contact.phone && !lidTarget)) throw new CrmError(400, 'Este contato não tem telefone.');
   const ts = nowIso();
   const msg = { id: uid(), conversationId: conv.id, direction: 'out', type: 'text', text: body, at: ts, status: 'simulated', waId: null, by: { role: actor.role, name: actor.name } };
 
-  if (!isMock()) {
+  if (qrMode && (!isMock() || require('./whatsappQr').getStatus(clientId).status === 'connected')) {
+    // WhatsApp por QR code (não oficial). O caminho da Cloud API abaixo não muda.
+    const out = await require('./whatsappQr').sendText(clientId, lidTarget || contact.phone, body);
+    msg.waId = out.waId;
+    msg.status = 'sent';
+    msg.channel = 'qr';
+  } else if (!isMock()) {
     const settings = await crm.getSettings(clientId);
     const wa = settings.whatsapp;
     if (!wa || !wa.phoneNumberId) throw new CrmError(400, 'O WhatsApp deste CRM ainda não foi conectado.');

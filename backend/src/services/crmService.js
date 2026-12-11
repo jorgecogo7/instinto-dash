@@ -110,8 +110,10 @@ async function getSettings(clientId) {
 function whatsappView(settings, role) {
   const wa = settings.whatsapp || {};
   const disconnected = !!wa.disconnected;
-  const out = { connected: !!wa.phoneNumberId && !disconnected, displayPhone: wa.displayPhone || null, disconnected };
+  const qr = wa.mode === 'qr';
+  const out = { connected: (!!wa.phoneNumberId || qr) && !disconnected, displayPhone: wa.displayPhone || null, disconnected };
   if (role === 'admin') {
+    out.mode = qr ? 'qr' : (wa.phoneNumberId ? 'cloud' : null);
     out.phoneNumberId = wa.phoneNumberId || null;
     out.wabaId = wa.wabaId || null;
     if (disconnected && wa.disconnectEvent) out.disconnectEvent = wa.disconnectEvent;

@@ -66,5 +66,5 @@ test('a subida grava só status inativo na Abmix e a segunda vez não regrava', 
 test('a API sobe chamando a marcação da Abmix e publica a versão no ar', () => {
   const server = fs.readFileSync(path.join(__dirname, '../src/server.js'), 'utf8');
   assert.match(server, /deactivateAbmix\(accountsStore\)/);
-  assert.match(server, /2026-12-11-whatsapp-es-v4/);
+  assert.match(server, /2026-12-11-whatsapp-qr/);
 });
