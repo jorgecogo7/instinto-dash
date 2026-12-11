@@ -4,6 +4,7 @@ const accountsStore = require('../data/accountsStore');
 const attribution = require('../lib/attribution');
 const adCatalog = require('./adCatalog');
 const period = require('../lib/period');
+const waToken = require('../lib/waToken');
 
 // Funil padrão de todo cliente novo. O cliente/agência pode renomear,
 // reordenar, criar e remover etapas depois, e criar outros funis.
@@ -116,6 +117,7 @@ function whatsappView(settings, role) {
     out.mode = qr ? 'qr' : (wa.phoneNumberId ? 'cloud' : null);
     out.phoneNumberId = wa.phoneNumberId || null;
     out.wabaId = wa.wabaId || null;
+    out.tokenSaved = !!wa.tokenEnc;
     if (disconnected && wa.disconnectEvent) out.disconnectEvent = wa.disconnectEvent;
   }
   return out;
@@ -129,8 +131,16 @@ async function saveWhatsappConfig(clientId, input) {
   if (str(b.phoneNumberId, 64) && !phoneNumberId) throw new CrmError(400, 'O ID do número tem só números.');
   const ok = await crmStore.setPhoneNumber(clientId, phoneNumberId);
   if (!ok) throw new CrmError(409, 'Este número de WhatsApp já está ligado a outro cliente.');
+  // Token próprio (opcional): vazio mantém o que já estava salvo para o mesmo número.
+  const rawToken = typeof b.accessToken === 'string' ? b.accessToken.trim() : '';
+  if (rawToken && !waToken.validToken(rawToken)) throw new CrmError(400, 'O token de acesso não parece válido. Copie de novo da Meta.');
+  if (rawToken && !waToken.canEncrypt()) throw new CrmError(503, 'O servidor não consegue guardar o token com segurança agora.');
   const saved = (await crmStore.getSettings(clientId)) || {};
-  saved.whatsapp = phoneNumberId ? { phoneNumberId, wabaId, displayPhone, updatedAt: nowIso() } : null;
+  const prev = saved.whatsapp || {};
+  let tokenEnc = null;
+  if (rawToken) tokenEnc = waToken.encrypt(rawToken);
+  else if (b.clearToken !== true && prev.tokenEnc && prev.phoneNumberId === phoneNumberId) tokenEnc = prev.tokenEnc;
+  saved.whatsapp = phoneNumberId ? { phoneNumberId, wabaId, displayPhone, ...(tokenEnc ? { tokenEnc } : {}), updatedAt: nowIso() } : null;
   await crmStore.saveSettings(clientId, saved);
   return whatsappView({ whatsapp: saved.whatsapp }, 'admin');
 }

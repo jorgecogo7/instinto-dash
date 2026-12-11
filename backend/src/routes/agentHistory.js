@@ -69,4 +69,33 @@ router.post('/clientes/:slug/historico', async (req, res) => {
   }
 });
 
+// Diagnóstico do WhatsApp do servidor: o token tem acesso a este WABA e número?
+// Só sim/não, tipo, validade e códigos da Meta. Nunca devolve o token.
+//   GET /api/agentes/whatsapp/diagnostico?waba=<id>&phone=<phone_number_id>[&client=<slug>]
+// Com client, usa o token daquele cliente (próprio ou o do servidor).
+router.get('/whatsapp/diagnostico', async (req, res) => {
+  try {
+    let deps = {};
+    let client = null;
+    if (req.query.client) {
+      const found = await findClient(req.query.client);
+      if (!found.account) return res.status(found.status).json({ error: found.error });
+      client = found.account.id;
+      const crm = require('../services/crmService');
+      const wa = (await crm.getSettings(client)).whatsapp || null;
+      const waToken = require('../lib/waToken');
+      deps = { token: waToken.tokenFor(wa) };
+      if (!req.query.waba && wa && wa.wabaId) req.query.waba = wa.wabaId;
+      if (!req.query.phone && wa && wa.phoneNumberId) req.query.phone = wa.phoneNumberId;
+      deps.tokenSource = waToken.sourceOf(wa);
+    }
+    const out = await require('../services/waDiagnostics').diagnose({ wabaId: req.query.waba, phoneNumberId: req.query.phone }, deps);
+    if (client) { out.client = client; out.tokenSource = deps.tokenSource; }
+    res.json(out);
+  } catch (err) {
+    console.error('Diagnóstico do WhatsApp:', err.message);
+    res.status(503).json({ error: 'Não foi possível rodar o diagnóstico agora.' });
+  }
+});
+
 module.exports = router;

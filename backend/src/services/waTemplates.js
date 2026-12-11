@@ -1,6 +1,7 @@
 const config = require('../config');
 const crmStore = require('../data/crmStore');
 const crm = require('./crmService');
+const waToken = require('../lib/waToken');
 
 /**
  * Modelos de mensagem do WhatsApp (message templates) da conta do cliente.
@@ -8,7 +9,7 @@ const crm = require('./crmService');
  * - Lista: GET  /<waba_id>/message_templates
  * - Cria:  POST /<waba_id>/message_templates  (a Meta analisa e aprova ou recusa)
  * Usa o WABA salvo em crm settings (whatsapp.wabaId) e o token do servidor
- * (WHATSAPP_TOKEN). Em modo de teste (USE_MOCK_DATA=true) nada vai para a Meta:
+ * (token próprio do cliente, se salvo, ou WHATSAPP_TOKEN). Em modo de teste (USE_MOCK_DATA=true) nada vai para a Meta:
  * o modelo fica guardado no próprio CRM com a situação "PENDING".
  * Permissão da Meta usada: whatsapp_business_management.
  */
@@ -80,14 +81,15 @@ async function wabaOf(clientId) {
   const settings = await crm.getSettings(clientId);
   const wa = settings.whatsapp || {};
   if (!wa.wabaId || wa.disconnected) throw new CrmError(400, 'Conecte o WhatsApp deste CRM para usar modelos de mensagem.');
-  if (!config.whatsapp.token) throw new CrmError(503, 'O WhatsApp ainda não foi configurado no servidor.');
-  return wa.wabaId;
+  const token = waToken.tokenFor(wa);
+  if (!token) throw new CrmError(503, 'O WhatsApp ainda não foi configurado no servidor.');
+  return { waba: wa.wabaId, token };
 }
 
-async function graph(method, path, body) {
+async function graph(method, path, body, token) {
   const res = await fetch(`https://graph.facebook.com/${graphVersion()}/${path}`, {
     method,
-    headers: { Authorization: `Bearer ${config.whatsapp.token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { Authorization: `Bearer ${token || config.whatsapp.token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
@@ -107,8 +109,8 @@ async function listTemplates(clientId) {
     const list = Array.isArray(saved.waTemplates) ? saved.waTemplates : [];
     return list.slice().reverse().map(present);
   }
-  const waba = await wabaOf(clientId);
-  const r = await graph('GET', `${encodeURIComponent(waba)}/message_templates?fields=id,name,status,category,language,components,rejected_reason&limit=100`);
+  const { waba, token } = await wabaOf(clientId);
+  const r = await graph('GET', `${encodeURIComponent(waba)}/message_templates?fields=id,name,status,category,language,components,rejected_reason&limit=100`, null, token);
   if (!r.ok) metaRefused('lista', r);
   return (Array.isArray(r.data && r.data.data) ? r.data.data : []).map(present);
 }
@@ -124,8 +126,8 @@ async function createTemplate(clientId, input) {
     await crmStore.saveSettings(clientId, saved);
     return present(row);
   }
-  const waba = await wabaOf(clientId);
-  const r = await graph('POST', `${encodeURIComponent(waba)}/message_templates`, t);
+  const { waba, token } = await wabaOf(clientId);
+  const r = await graph('POST', `${encodeURIComponent(waba)}/message_templates`, t, token);
   if (!r.ok) metaRefused('criação', r);
   return present({ ...t, id: r.data.id, status: r.data.status || 'PENDING', category: r.data.category || t.category, createdAt: nowIso() });
 }
