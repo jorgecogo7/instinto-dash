@@ -47,6 +47,8 @@ const publicRoutes = require('./routes/public');
 const crmRoutes = require('./routes/crm');
 const { syncAllAccounts } = require('./lib/syncQueue');
 const metaSync = require('./lib/metaSync');
+const accountsStore = require('./data/accountsStore');
+const { deactivateAbmix } = require('./lib/deactivateAbmix');
 
 const app = express();
 // Upload da imagem do criativo (Campanhas) é a única rota com corpo grande.
@@ -155,7 +157,7 @@ app.post('/api/sync', requireAdminAuth, async (req, res) => {
   }
 });
 
-const RELEASE = '2026-12-09-whatsapp-coexistencia';
+const RELEASE = '2026-12-11-inativos-fora-seletor';
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',
@@ -227,10 +229,19 @@ function runHealthChecks() {
 setTimeout(runHealthChecks, 60 * 1000);
 setInterval(runHealthChecks, 60 * 60 * 1000);
 
+function runAbmixDeactivation() {
+  deactivateAbmix(accountsStore)
+    .then((result) => {
+      if (result.changed.length) console.log(`Abmix marcada como inativa (${result.changed.length}).`);
+    })
+    .catch((err) => console.error('Marcação da Abmix como inativa falhou:', err.message));
+}
+
 app.listen(config.port, () => {
   console.log(`Sistema Instinto Digital (API) rodando em http://localhost:${config.port}`);
   console.log(`Modo mock: ${config.useMockData ? 'ativado (dados de exemplo)' : 'desativado'}`);
   console.log(`Login configurado: ${config.auth.username ? 'sim' : 'não (defina ADMIN_USERNAME/ADMIN_PASSWORD_HASH)'}`);
+  runAbmixDeactivation();
   setTimeout(runBackgroundSync, 10 * 1000);
   setInterval(runBackgroundSync, SYNC_INTERVAL_MS);
   setTimeout(runContractAutoRenew, 15 * 1000);

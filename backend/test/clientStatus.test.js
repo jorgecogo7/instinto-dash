@@ -150,6 +150,29 @@ test('seletor lista ativos e a agência, e esconde inativos na lista e na busca'
   assert.match(accent, /Instinto Digital \(Agência\)/);
 });
 
+test('seletor esconde a Abmix inativa, mantém a agência e o selo Interno', () => {
+  const ui = loadSwitcher();
+  ui.rawAccountsById = {
+    ...ACCOUNTS,
+    abmix: { id: 'abmix', name: 'Abmix', status: 'inativo', agency: 'instinto' },
+    instinto: { id: 'instinto-digital', name: 'Instinto Digital', status: 'ativo', internal: true, agency: 'instinto' },
+  };
+  ui.WS = 'agency';
+  ui.renderWsMenu('');
+  const menu = ui.document.getElementById('wsList').innerHTML;
+  assert.match(menu, /Instinto Digital \(Agência\)/);
+  assert.match(menu, /Interno/);
+  assert.match(menu, />Instinto Digital</);
+  assert.doesNotMatch(menu, />Abmix</);
+  assert.match(menu, />Arvis</);
+
+  ui.renderWsMenu('abmix');
+  const search = ui.document.getElementById('wsList').innerHTML;
+  assert.match(search, /Instinto Digital \(Agência\)/);
+  assert.doesNotMatch(search, />Abmix</);
+  assert.match(search, /Nenhum cliente encontrado/);
+});
+
 test('cliente atual inativo continua abrindo no botão, sem entrar na lista', () => {
   const ui = loadSwitcher();
   ui.rawAccountsById = ACCOUNTS;
