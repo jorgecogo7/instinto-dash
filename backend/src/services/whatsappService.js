@@ -4,6 +4,7 @@ const crmStore = require('../data/crmStore');
 const accountsStore = require('../data/accountsStore');
 const crm = require('./crmService');
 const attribution = require('../lib/attribution');
+const waToken = require('../lib/waToken');
 
 /**
  * WhatsApp do CRM, pela API oficial da Meta (WhatsApp Cloud API).
@@ -509,11 +510,11 @@ async function isQrClient(clientId) {
   return !!(settings.whatsapp && settings.whatsapp.mode === 'qr' && !settings.whatsapp.disconnected);
 }
 
-async function callGraph(phoneNumberId, payload) {
+async function callGraph(phoneNumberId, payload, token) {
   const url = `https://graph.facebook.com/${config.whatsapp.apiVersion}/${encodeURIComponent(phoneNumberId)}/messages`;
   const res = await fetch(url, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${config.whatsapp.token}`, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${token || config.whatsapp.token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
   const data = await res.json().catch(() => ({}));
@@ -547,11 +548,12 @@ async function sendMessage(clientId, convId, text, actor) {
     const settings = await crm.getSettings(clientId);
     const wa = settings.whatsapp;
     if (!wa || !wa.phoneNumberId) throw new CrmError(400, 'O WhatsApp deste CRM ainda não foi conectado.');
-    if (!config.whatsapp.token) throw new CrmError(503, 'O WhatsApp ainda não foi configurado no servidor.');
+    const token = waToken.tokenFor(wa);
+    if (!token) throw new CrmError(503, 'O WhatsApp ainda não foi configurado no servidor.');
     const windowOpen = conv.lastInboundAt && Date.now() - new Date(conv.lastInboundAt).getTime() < WINDOW_MS;
     if (!windowOpen) throw new CrmError(400, 'Passaram mais de 24h desde a última mensagem do contato. A Meta só deixa responder com um modelo aprovado.');
     const to = String(contact.phone).replace(/\D/g, '');
-    const data = await callGraph(wa.phoneNumberId, { messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'text', text: { preview_url: false, body } });
+    const data = await callGraph(wa.phoneNumberId, { messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'text', text: { preview_url: false, body } }, token);
     msg.waId = (data.messages && data.messages[0] && data.messages[0].id) || null;
     msg.status = 'sent';
   }
@@ -686,7 +688,9 @@ async function completeEmbeddedSignup({ accountId, code, wabaId, phoneNumberId }
 
   const contacts = await runSmbSync(phoneId, businessToken, 'smb_app_state_sync');
   const history = await runSmbSync(phoneId, businessToken, 'history');
-  const whatsapp = await crm.saveWhatsappConfig(id, { phoneNumberId: phoneId, wabaId: waba, displayPhone });
+  // Guarda o token da empresa (cifrado) para enviar e ler modelos desta conta.
+  const keepToken = waToken.validToken(businessToken) && waToken.canEncrypt() ? { accessToken: businessToken } : {};
+  const whatsapp = await crm.saveWhatsappConfig(id, { phoneNumberId: phoneId, wabaId: waba, displayPhone, ...keepToken });
   return { whatsapp, sync: { contacts, history } };
 }
 

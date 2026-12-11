@@ -3528,7 +3528,7 @@
           <button type="button" class="modal-close" onclick="ccCloseModal('ccWaModal')">✕</button>
         </div>
         <div id="ccWaError" class="modal-error" style="display:none;"></div>
-        <p class="footnote" style="border:none; padding:0; margin:0 0 12px;">API oficial da Meta (WhatsApp Cloud API). Copie os IDs do número no WhatsApp Manager, ou conecte o app do celular (coexistência). O token fica só no servidor (variável WHATSAPP_TOKEN no hPanel), nunca aqui. O cliente vê só se está conectado e o número.</p>
+        <p class="footnote" style="border:none; padding:0; margin:0 0 12px;">API oficial da Meta (WhatsApp Cloud API). Copie os IDs do número no WhatsApp Manager, ou conecte o app do celular (coexistência). O token padrão fica só no servidor (WHATSAPP_TOKEN no hPanel). Um token próprio do cliente, se colado abaixo, fica cifrado no servidor e nunca volta para a tela. O cliente vê só se está conectado e o número.</p>
         <div class="cw-qr" id="cwQr">
           <div class="cw-qr-warn">⚠ <b>Conexão por QR code (não oficial).</b> Usa o mesmo caminho do WhatsApp Web, fora da API oficial da Meta. O WhatsApp pode bloquear o número, principalmente com muitas mensagens seguidas. Use só para atendimento normal, nada de disparo em massa.</div>
           <div id="cwQrIdle">
@@ -3562,6 +3562,9 @@
           </div>
           <label class="modal-label">Número exibido</label>
           <input class="modal-input" id="cwDisplay" maxlength="40" placeholder="+55 11 90000-0000">
+          <label class="modal-label">Token de acesso próprio (opcional)</label>
+          <input class="modal-input" id="cwToken" type="password" autocomplete="off" spellcheck="false" maxlength="1024" placeholder="Vazio = mantém o atual ou usa o token do servidor">
+          <p class="footnote" id="cwTokenNote" style="border:none; padding:0; margin:4px 0 0;"></p>
           <div class="cc-answers" style="margin-top:12px;">
             <div><span>URL do webhook (no app da Meta)</span><code id="cwHook"></code></div>
             <div><span>Token de verificação</span>o valor de WHATSAPP_VERIFY_TOKEN</div>
@@ -15742,6 +15745,8 @@
     document.getElementById('cwPhoneId').value = wa.phoneNumberId || '';
     document.getElementById('cwWaba').value = wa.wabaId || '';
     document.getElementById('cwDisplay').value = wa.displayPhone || '';
+    document.getElementById('cwToken').value = '';
+    document.getElementById('cwTokenNote').textContent = wa.tokenSaved ? 'Token próprio salvo ✓ (cifrado no servidor, não aparece aqui).' : 'Sem token próprio: usa o token do servidor (WHATSAPP_TOKEN).';
     document.getElementById('cwHook').textContent = `${API_BASE_URL}/api/whatsapp/webhook`;
     ccMsgEl('ccWaError', '');
     ccEsStatus('');
@@ -15757,8 +15762,11 @@
       wabaId: document.getElementById('cwWaba').value.trim(),
       displayPhone: document.getElementById('cwDisplay').value.trim(),
     };
+    const tokenVal = disconnect ? '' : document.getElementById('cwToken').value.trim();
+    if (tokenVal) body.accessToken = tokenVal;
     try {
       const r = await ccApi('/whatsapp', { method: 'PUT', body: JSON.stringify(body) });
+      document.getElementById('cwToken').value = '';
       ccState.whatsapp = r.whatsapp || r;
       ccCloseModal('ccWaModal');
       ccWaNote();
