@@ -510,7 +510,7 @@ async function restoreAll() {
 }
 
 module.exports = {
-  start, stop, logout, getStatus, sendText, restoreAll, LIMITS,
+  start, stop, logout, getStatus, sendText, restoreAll, persistConnected: markConnected, LIMITS,
   // Para os testes.
   _textOfBaileys: textOfBaileys,
   _phoneFromJid: phoneFromJid,

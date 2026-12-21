@@ -14093,6 +14093,8 @@
   let ccEditTagId = null;
   let ccConv = { list: [], tab: 'all', activeId: null, detail: null, pendingOpen: null, loaded: false };
   let ccPollTimer = null;
+  let ccConvSeq = 0;
+  let ccWaRev = 0;
   let ccRepPreset = '30';
 
   function ccUrl(path){
@@ -14256,6 +14258,7 @@
   }
   async function ccLoad(){
     const seq = ++ccSeq;
+    const waRev = ccWaRev;
     const clientId = WS;
     try {
       const data = await ccApi('');
@@ -14264,11 +14267,13 @@
       let fid = ccState.funnelId;
       if (!fid) { try { fid = localStorage.getItem(`${CC_FUNNEL_KEY}:${clientId}`); } catch (e) {} }
       if (!funnels.some(f => f.id === fid)) fid = funnels[0].id;
-      Object.assign(ccState, {
+      const patch = {
         clientId, funnels, funnelId: fid, stages: funnels.find(f => f.id === fid).stages, deals: data.deals, tags: data.tags || [],
-        me: data.me || '', role: data.role || '', whatsapp: data.whatsapp || null, mock: !!data.mock, loaded: true,
+        me: data.me || '', role: data.role || '', mock: !!data.mock, loaded: true,
         lostReasons: data.lostReasons || [],
-      });
+      };
+      if (waRev === ccWaRev) patch.whatsapp = data.whatsapp || null;
+      Object.assign(ccState, patch);
       ccError('');
       ccSetUnread(data.deals.reduce((s, d) => s + (d.unread || 0), 0), true);
     } catch (e) {
@@ -14565,6 +14570,7 @@
     o.classList.remove('open');
     setTimeout(() => { if (!o.classList.contains('open')) o.style.display = 'none'; }, 260);
     if (id === 'ccDealModal') ccCurrentId = null;
+    if (id === 'ccWaModal') ccAfterWaModal();
   }
   function ccDealError(msg){ ccMsgEl('ccDealError', msg); }
 
@@ -15329,19 +15335,23 @@
 
   /* ---- Conversas (WhatsApp) ---- */
   async function ccLoadConvs(silent){
+    const seq = ++ccConvSeq;
+    const waRev = ccWaRev;
     const clientId = WS;
     try {
       const data = await ccApi('/conversations');
-      if (clientId !== WS) return;
+      if (clientId !== WS || seq !== ccConvSeq) return;
       ccConv.list = data.conversations || [];
       ccConv.loaded = true;
       if (data.me) ccState.me = data.me;
-      ccState.whatsapp = data.whatsapp || ccState.whatsapp;
+      if (waRev === ccWaRev) ccState.whatsapp = data.whatsapp || ccState.whatsapp;
       ccState.mock = !!data.mock;
       if (!silent) ccError('');
-    } catch (e) { if (!silent) ccError(`Não consegui carregar as conversas: ${e.message}`); return; }
+    } catch (e) { if (!silent && seq === ccConvSeq) ccError(`Não consegui carregar as conversas: ${e.message}`); return; }
+    if (clientId !== WS || seq !== ccConvSeq) return;
     ccSetUnread(ccConv.list.reduce((s, c) => s + (c.unread || 0), 0));
     ccWaNote();
+    if (waRev === ccWaRev && ccConv.detail && document.getElementById('ccMsgText')) ccRenderChat(false);
     ccTopActions();
     ccRenderConvList();
     if (ccConv.pendingOpen) {
@@ -15353,17 +15363,38 @@
       ccOpenConv(id);
     } else if (silent && ccConv.activeId) ccOpenConv(ccConv.activeId, true);
   }
+  function ccWaMessage(wa, mock, clientMode) {
+    wa = wa || {};
+    if (mock) return '🧪 Modo de teste: nenhuma mensagem sai de verdade e as conversas são de exemplo.';
+    if (wa.disconnected && wa.disconnectEvent === 'qr_logged_out') return 'O WhatsApp por QR code foi desconectado no celular. Conecte de novo em "⚙ WhatsApp".';
+    if (wa.disconnected) return 'O WhatsApp foi desconectado na Meta (o app do celular saiu da coexistência). Conecte de novo.';
+    if (!wa.connected) return clientMode ? 'O WhatsApp ainda não está conectado. Fale com a Instinto Digital para ligar o seu número.' : 'O WhatsApp deste cliente ainda não está conectado. Toque em "⚙ WhatsApp" para ligar o número.';
+    if (wa.displayPhone) return `✅ WhatsApp conectado${wa.mode === 'qr' && !clientMode ? ' por QR code' : ''}: ${wa.displayPhone}`;
+    return '';
+  }
   function ccWaNote(){
     const el = document.getElementById('ccWaNote');
-    const wa = ccState.whatsapp || {};
-    let msg = '';
-    if (ccState.mock) msg = '🧪 Modo de teste: nenhuma mensagem sai de verdade e as conversas são de exemplo.';
-    else if (wa.disconnected && wa.disconnectEvent === 'qr_logged_out') msg = 'O WhatsApp por QR code foi desconectado no celular. Conecte de novo em "⚙ WhatsApp".';
-    else if (wa.disconnected) msg = 'O WhatsApp foi desconectado na Meta (o app do celular saiu da coexistência). Conecte de novo.';
-    else if (!wa.connected) msg = CLIENT_MODE ? 'O WhatsApp ainda não está conectado. Fale com a Instinto Digital para ligar o seu número.' : 'O WhatsApp deste cliente ainda não está conectado. Toque em "⚙ WhatsApp" para ligar o número.';
-    else if (wa.displayPhone) msg = `✅ WhatsApp conectado${wa.mode === 'qr' && !CLIENT_MODE ? ' por QR code' : ''}: ${wa.displayPhone}`;
+    if (!el) return;
+    const msg = ccWaMessage(ccState.whatsapp, ccState.mock, CLIENT_MODE);
     el.style.display = msg ? 'block' : 'none';
     el.textContent = msg;
+  }
+  function ccMarkQrConnected(phone){
+    ccWaRev++;
+    const prev = ccState.whatsapp || {};
+    ccState.whatsapp = Object.assign({}, prev, { connected: true, disconnected: false, displayPhone: phone || prev.displayPhone || null, mode: 'qr' });
+    if (ccConv.detail) ccConv.detail.windowOpen = true;
+    ccWaNote();
+    if (ccConv.detail && document.getElementById('ccMsgText')) ccRenderChat(false);
+  }
+  async function ccAfterWaModal(){
+    ccQrStopPoll();
+    if (ccPane !== 'conversas') return;
+    try {
+      const st = await ccApi('/whatsapp/qr');
+      if (st && st.status === 'connected') ccMarkQrConnected(st.phone);
+    } catch (e) { /* a lista abaixo traz o status salvo */ }
+    ccLoadConvs(true);
   }
   function ccConvTab(t){
     ccConv.tab = t;
@@ -15679,10 +15710,9 @@
       ccQrShow('cwQrOn');
       document.getElementById('cwQrOnText').textContent = `✅ Conectado por QR code: ${st.phone || ''}${st.name ? ` (${st.name})` : ''}`;
       ccQrMsg('');
-      ccState.whatsapp = Object.assign({}, ccState.whatsapp || {}, { connected: true, disconnected: false, displayPhone: st.phone, mode: 'qr' });
-      ccWaNote();
-      if (ccConv.detail) ccRenderChat(false);
+      ccMarkQrConnected(st.phone);
       ccQrStopPoll();
+      ccLoadConvs(true);
       return;
     }
     if (st.status === 'qr' || st.status === 'connecting' || st.status === 'pairing') {
@@ -15731,9 +15761,11 @@
   }
   async function ccQrLogout(){
     if (!confirm('Desconectar o WhatsApp por QR code? As conversas continuam salvas, mas novas mensagens deixam de chegar.')) return;
+    ccWaRev++;
     try {
-      ccQrRender(await ccApi('/whatsapp/qr/logout', { method: 'POST', body: '{}' }));
+      const st = await ccApi('/whatsapp/qr/logout', { method: 'POST', body: '{}' });
       ccState.whatsapp = { connected: false, disconnected: false, displayPhone: null, mode: null };
+      ccQrRender(st);
       ccWaNote();
       if (ccConv.detail) ccRenderChat(false);
     } catch (e) { ccQrMsg(e.message); }
@@ -15774,6 +15806,9 @@
     } catch (e) { ccMsgEl('ccWaError', e.message); }
   }
   function ccDisconnectWa(){
+    const wa = ccState.whatsapp || {};
+    const qrPanel = document.getElementById('cwQrOn');
+    if (wa.mode === 'qr' || (qrPanel && qrPanel.style.display !== 'none')) return ccQrLogout();
     if (confirm('Desconectar o WhatsApp deste cliente? As conversas continuam salvas, mas novas mensagens deixam de chegar.')) ccSaveWa(null, true);
   }
   async function ccSimulateInstant(){
