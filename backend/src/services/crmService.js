@@ -123,6 +123,16 @@ function whatsappView(settings, role) {
   return out;
 }
 
+// Sessão Baileys ainda no ar (conectar, QR na tela ou já conectado).
+function qrSessionOpen(clientId) {
+  try {
+    const st = require('./whatsappQr').getStatus(clientId);
+    return !!(st && st.status && st.status !== 'idle' && st.status !== 'logged_out');
+  } catch {
+    return false;
+  }
+}
+
 async function saveWhatsappConfig(clientId, input) {
   const b = input || {};
   const phoneNumberId = str(b.phoneNumberId, 64).replace(/\D/g, '') || null;
@@ -137,12 +147,38 @@ async function saveWhatsappConfig(clientId, input) {
   if (rawToken && !waToken.canEncrypt()) throw new CrmError(503, 'O servidor não consegue guardar o token com segurança agora.');
   const saved = (await crmStore.getSettings(clientId)) || {};
   const prev = saved.whatsapp || {};
+  // Formulário da API oficial sem ID não pode apagar o QR: o celular continua
+  // ligado e a tela de Conversas passaria a dizer que está desconectado.
+  if (!phoneNumberId) {
+    let live = null;
+    try { live = require('./whatsappQr').getStatus(clientId); } catch { live = null; }
+    if (live && live.status === 'connected') {
+      try { await require('./whatsappQr').persistConnected(clientId, live.phone); } catch (err) {
+        console.warn('WhatsApp QR: não mantive a conexão ao salvar o formulário:', err && err.message);
+      }
+      const again = (await crmStore.getSettings(clientId)) || {};
+      if (again.whatsapp && again.whatsapp.mode === 'qr' && !again.whatsapp.disconnected) {
+        return whatsappView({ whatsapp: again.whatsapp }, 'admin');
+      }
+    } else if (prev.mode === 'qr' && !prev.disconnected) {
+      return whatsappView({ whatsapp: prev }, 'admin');
+    }
+  }
+  // Um modo por vez: ligar a API oficial encerra a sessão QR, senão a próxima
+  // leitura da Conversas vê o QR ainda aberto e volta a gravar o modo QR.
+  if (phoneNumberId && (prev.mode === 'qr' || qrSessionOpen(clientId))) {
+    try { await require('./whatsappQr').logout(clientId); } catch (err) {
+      console.warn('WhatsApp: não encerrei o QR ao salvar a API oficial:', err && err.message);
+    }
+  }
+  const current = (await crmStore.getSettings(clientId)) || {};
+  const prevNow = current.whatsapp || {};
   let tokenEnc = null;
   if (rawToken) tokenEnc = waToken.encrypt(rawToken);
-  else if (b.clearToken !== true && prev.tokenEnc && prev.phoneNumberId === phoneNumberId) tokenEnc = prev.tokenEnc;
-  saved.whatsapp = phoneNumberId ? { phoneNumberId, wabaId, displayPhone, ...(tokenEnc ? { tokenEnc } : {}), updatedAt: nowIso() } : null;
-  await crmStore.saveSettings(clientId, saved);
-  return whatsappView({ whatsapp: saved.whatsapp }, 'admin');
+  else if (b.clearToken !== true && prevNow.tokenEnc && prevNow.phoneNumberId === phoneNumberId) tokenEnc = prevNow.tokenEnc;
+  current.whatsapp = phoneNumberId ? { phoneNumberId, wabaId, displayPhone, ...(tokenEnc ? { tokenEnc } : {}), updatedAt: nowIso() } : null;
+  await crmStore.saveSettings(clientId, current);
+  return whatsappView({ whatsapp: current.whatsapp }, 'admin');
 }
 
 function cleanTagNames(v) {

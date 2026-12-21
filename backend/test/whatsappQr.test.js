@@ -42,6 +42,8 @@ Object.assign(crmStore, {
   getConversationByContact: async (c, id) => clone(db.convs.find((x) => x.clientId === c && x.contactId === id)) || null,
   getConversation: async (c, id) => clone(db.convs.find((x) => x.clientId === c && x.id === id)) || null,
   saveConversation: async (c, conv) => { const row = clone({ ...conv, clientId: c }); const i = db.convs.findIndex((x) => x.id === conv.id); if (i < 0) db.convs.push(row); else db.convs[i] = row; return conv; },
+  listConversations: async (c) => db.convs.filter((x) => x.clientId === c).map(clone),
+  listContacts: async (c) => db.contacts.filter((x) => x.clientId === c).map(clone),
   addMessage: async (c, m) => { if (m.waId && db.wa.has(m.waId)) return false; if (m.waId) db.wa.add(m.waId); db.messages.push(clone({ ...m, clientId: c })); return true; },
   listMessages: async (c, convId) => db.messages.filter((m) => m.clientId === c && m.conversationId === convId).map(clone),
   setPhoneNumber: async (c, id) => { for (const [k, o] of db.numbers) if (o === c) db.numbers.delete(k); if (id) db.numbers.set(String(id), c); return true; },
@@ -152,6 +154,27 @@ test('rotas QR: login da agência, QR, conexão, mensagens, envio e logout', asy
     assert.equal(settings.whatsapp.mode, 'qr');
     assert.deepStrictEqual(crm.whatsappView(settings, 'client'), { connected: true, displayPhone: '+55 11 96433-1403', disconnected: false });
     assert.equal(crm.whatsappView(settings, 'admin').mode, 'qr');
+
+    // A lista de Conversas e o funil devolvem o mesmo "conectado" do QR.
+    const convs = await request(port, 'GET', `/api/crm/${CLIENT}/conversations`, { token: admin });
+    assert.equal(convs.status, 200);
+    assert.equal(convs.json.whatsapp.connected, true);
+    assert.equal(convs.json.whatsapp.disconnected, false);
+    assert.equal(convs.json.whatsapp.mode, 'qr');
+    assert.equal(convs.json.whatsapp.displayPhone, '+55 11 96433-1403');
+    assert.equal(convs.json.whatsapp.phoneNumberId, null);
+    const board = await request(port, 'GET', `/api/crm/${CLIENT}`, { token: admin });
+    assert.equal(board.status, 200);
+    assert.equal(board.json.whatsapp.connected, true);
+    assert.equal(board.json.whatsapp.mode, 'qr');
+    const clientView = await wa.connectionView(CLIENT, 'client');
+    assert.deepStrictEqual(clientView, { connected: true, displayPhone: '+55 11 96433-1403', disconnected: false });
+    // Salvar o formulário da API oficial sem ID não pode apagar o QR.
+    const kept = await crm.saveWhatsappConfig(CLIENT, { phoneNumberId: '', wabaId: '', displayPhone: '' });
+    assert.equal(kept.connected, true);
+    assert.equal(kept.mode, 'qr');
+    assert.equal((await crm.getSettings(CLIENT)).whatsapp.mode, 'qr');
+    assert.equal(qr.getStatus(CLIENT).status, 'connected');
 
     // mensagem recebida entra no CRM com channel 'qr'; grupo, reação e 'append' não
     last().ev.emit('messages.upsert', { type: 'notify', messages: [
@@ -265,5 +288,57 @@ test('QR expirado sem escanear para a sessão', async () => {
 test('server.js liga a restauração e a versão nova', () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/server.js'), 'utf8');
   assert.match(src, /whatsappQr'\)\.restoreAll\(\)/);
-  assert.match(src, /2026-12-11-whatsapp-token-cliente/);
+  assert.match(src, /2026-12-21-whatsapp-qr-conversas/);
+});
+
+test('Conversas mostra conectado quando a sessão QR está no ar e o cadastro foi apagado', async () => {
+  db.settings[CLIENT] = null;
+  db.contacts = []; db.convs = []; db.messages = []; db.deals = []; db.wa.clear();
+  const prevMock = config.useMockData;
+  config.useMockData = false;
+  try {
+    await qr.start(CLIENT, {});
+    last().scan('5511964331403');
+    await tick();
+    assert.equal((await crm.getSettings(CLIENT)).whatsapp.mode, 'qr');
+    db.settings[CLIENT] = { tags: [{ id: 'tag_keep', name: 'Manter' }] };
+    const view = await wa.connectionView(CLIENT, 'admin');
+    assert.equal(view.connected, true);
+    assert.equal(view.mode, 'qr');
+    assert.equal(view.displayPhone, '+55 11 96433-1403');
+    assert.equal(view.phoneNumberId, null);
+    assert.equal(view.wabaId, null);
+    assert.equal(view.tokenSaved, false);
+    assert.equal(view.disconnectEvent, undefined);
+    const saved = await crm.getSettings(CLIENT);
+    assert.equal(saved.whatsapp.mode, 'qr');
+    assert.equal(saved.tags.some((t) => t.id === 'tag_keep'), true);
+    const hidden = await wa.connectionView(CLIENT, 'client');
+    assert.deepStrictEqual(hidden, { connected: true, displayPhone: '+55 11 96433-1403', disconnected: false });
+    assert.equal(JSON.stringify(hidden).includes('qr'), false);
+
+    // A conversa aberta não fica presa na janela de 24h da API oficial.
+    const contact = { id: 'ct1', name: 'Maria', phone: '+5511988887777', createdAt: new Date().toISOString() };
+    await crmStore.addContact(CLIENT, contact);
+    const opened = { id: 'cv1', contactId: 'ct1', assignee: null, unread: 0, status: 'open', createdAt: contact.createdAt, lastAt: contact.createdAt, lastText: '', lastDirection: null, lastInboundAt: new Date(Date.now() - 3 * 86400000).toISOString() };
+    await crmStore.saveConversation(CLIENT, opened);
+    db.settings[CLIENT] = { tags: [] };
+    const detail = await wa.getConversation(CLIENT, opened.id);
+    assert.equal(detail.windowOpen, true);
+    assert.equal((await crm.getSettings(CLIENT)).whatsapp.mode, 'qr');
+
+    const cloud = await crm.saveWhatsappConfig(CLIENT, { phoneNumberId: '333', wabaId: '444', displayPhone: '+55 11 90000-1111' });
+    assert.equal(cloud.mode, 'cloud');
+    assert.equal(cloud.connected, true);
+    assert.equal(cloud.phoneNumberId, '333');
+    assert.equal(qr.getStatus(CLIENT).status, 'idle');
+    const after = await wa.connectionView(CLIENT, 'admin');
+    assert.equal(after.mode, 'cloud');
+    assert.equal(after.connected, true);
+    assert.equal(after.displayPhone, '+55 11 90000-1111');
+    assert.equal(after.phoneNumberId, '333');
+  } finally {
+    config.useMockData = prevMock;
+    qr._reset();
+  }
 });

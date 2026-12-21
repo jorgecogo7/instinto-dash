@@ -42,8 +42,7 @@ function buildRouter(resolve, { admin }) {
   /* ---- Funil de vendas ---- */
   router.get('/', wrap(async (req, res) => {
     const board = await crm.getBoard(cid(req));
-    const settings = await crm.getSettings(cid(req));
-    res.json({ ...board, me: req.crmActor.name, role, whatsapp: crm.whatsappView(settings, role), mock: wa.isMock() });
+    res.json({ ...board, me: req.crmActor.name, role, whatsapp: await wa.connectionView(cid(req), role), mock: wa.isMock() });
   }));
 
   router.put('/pipeline', wrap(async (req, res) => {
@@ -102,8 +101,11 @@ function buildRouter(resolve, { admin }) {
 
   /* ---- Conversas (WhatsApp) ---- */
   router.get('/conversations', wrap(async (req, res) => {
-    const settings = await crm.getSettings(cid(req));
-    res.json({ conversations: await wa.listConversations(cid(req)), me: req.crmActor.name, whatsapp: crm.whatsappView(settings, role), mock: wa.isMock() });
+    const [conversations, whatsapp] = await Promise.all([
+      wa.listConversations(cid(req)),
+      wa.connectionView(cid(req), role),
+    ]);
+    res.json({ conversations, me: req.crmActor.name, whatsapp, mock: wa.isMock() });
   }));
   router.post('/conversations', wrap(async (req, res) => {
     res.status(201).json(await wa.openForContact(cid(req), req.body && req.body.contactId));

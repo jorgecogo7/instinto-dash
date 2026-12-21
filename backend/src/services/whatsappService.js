@@ -505,9 +505,60 @@ async function updateConversation(clientId, id, input) {
   return conv;
 }
 
+function liveQrStatus(clientId) {
+  try { return require('./whatsappQr').getStatus(clientId); } catch { return null; }
+}
+
+// Grava o modo QR se a sessão já está no ar e o cadastro ainda não diz isso
+// (a conexão acabou de abrir, ou um salvamento vazio da API oficial apagou o modo).
+async function healQrSettings(clientId, live) {
+  if (!live || live.status !== 'connected') return null;
+  const settings = await crm.getSettings(clientId);
+  const wa = settings.whatsapp || {};
+  const liveDigits = String(live.phone || '').replace(/\D/g, '');
+  const savedDigits = String(wa.displayPhone || '').replace(/\D/g, '');
+  const stale = wa.mode !== 'qr' || !!wa.disconnected || (liveDigits && liveDigits !== savedDigits);
+  if (!stale) return settings;
+  await require('./whatsappQr').persistConnected(clientId, live.phone);
+  return crm.getSettings(clientId);
+}
+
+function viewWithLiveQr(view, live, role) {
+  if (!live || live.status !== 'connected') return view;
+  const out = { ...view, connected: true, disconnected: false };
+  if (live.phone) out.displayPhone = live.phone;
+  if (role === 'admin') {
+    out.mode = 'qr';
+    out.phoneNumberId = null;
+    out.wabaId = null;
+    out.tokenSaved = false;
+    delete out.disconnectEvent;
+  }
+  return out;
+}
+
+// O que a tela de Conversas (e o funil) usa para wa.connected. Junta o que está
+// salvo com a sessão QR que está aberta agora, e grava o modo se ainda não estava.
+async function connectionView(clientId, role) {
+  const live = liveQrStatus(clientId);
+  let settings = await crm.getSettings(clientId);
+  if (live && live.status === 'connected') {
+    try { settings = (await healQrSettings(clientId, live)) || settings; } catch (err) {
+      console.warn('WhatsApp QR: não gravei o status da sessão:', err && err.message);
+    }
+  }
+  return viewWithLiveQr(crm.whatsappView(settings, role), live, role);
+}
+
 async function isQrClient(clientId) {
   const settings = await crm.getSettings(clientId);
-  return !!(settings.whatsapp && settings.whatsapp.mode === 'qr' && !settings.whatsapp.disconnected);
+  if (settings.whatsapp && settings.whatsapp.mode === 'qr' && !settings.whatsapp.disconnected) return true;
+  const live = liveQrStatus(clientId);
+  if (live && live.status === 'connected') {
+    try { await healQrSettings(clientId, live); } catch { /* a sessão vale mesmo sem gravar */ }
+    return true;
+  }
+  return false;
 }
 
 async function callGraph(phoneNumberId, payload, token) {
@@ -696,6 +747,6 @@ async function completeEmbeddedSignup({ accountId, code, wabaId, phoneNumberId }
 
 module.exports = {
   verifyChallenge, signatureOk, handleWebhook, receiveInbound, inboundFromMessage,
-  listConversations, getConversation, updateConversation, sendMessage, openForContact, isMock,
+  listConversations, getConversation, updateConversation, sendMessage, openForContact, isMock, connectionView,
   embeddedSignupPublic, completeEmbeddedSignup,
 };
