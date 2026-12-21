@@ -17,8 +17,16 @@ const crm = require('./crmService');
  * - Mensagens recebidas entram no mesmo CRM do webhook da Cloud API, com
  *   channel 'qr'. O caminho oficial não muda; o cliente usa um modo por vez.
  * - Cuidado com bloqueio: sem envio em massa, limite de envio por minuto e
- *   por hora, navegador de desktop comum, sem baixar o histórico completo e
- *   sem ficar "online" o tempo todo (o celular continua recebendo notificação).
+ *   por hora, navegador de desktop comum (Windows/Chrome, não o perfil
+ *   Desktop que pede arquivo gigante), sem histórico completo e sem ficar
+ *   "online" o tempo todo (o celular continua recebendo notificação).
+ * - Ao escanear o QR, o WhatsApp manda o histórico recente
+ *   (messaging-history.set). Importamos só conversas individuais, com teto
+ *   de idade, de conversas e de mensagens, sem baixar mídia e sem abrir
+ *   negócio nem somar não lidas. O arquivo completo (syncFullHistory /
+ *   HistorySync FULL) continua desligado. Quem já estava pareado antes
+ *   desta versão precisa desconectar e escanear de novo: o servidor só
+ *   manda esse pacote na hora do pareamento.
  */
 
 const { CrmError, nowIso } = crm;
@@ -27,6 +35,28 @@ const LIMITS = {
   minGapMs: 2500, // intervalo mínimo entre dois envios do mesmo cliente
   perMinute: 12,
   perHour: 120,
+};
+
+// Teto do histórico recente (Baileys 7: syncFullHistory pede o arquivo
+// inteiro na hora do pareamento; aqui ele fica false). Os números abaixo
+// limitam o que entra no CRM mesmo que o celular mande um pacote grande.
+// Não baixamos mídia: só texto, legenda ou um marcador leve.
+const HISTORY_SYNC = {
+  INITIAL_BOOTSTRAP: 0,
+  INITIAL_STATUS_V3: 1,
+  FULL: 2,
+  RECENT: 3,
+  PUSH_NAME: 4,
+  NON_BLOCKING_DATA: 5,
+  ON_DEMAND: 6,
+};
+const historyLimits = {
+  maxAgeMs: 30 * 24 * 60 * 60 * 1000,
+  maxChats: 80,
+  maxPerChat: 40,
+  maxMessages: 1200,
+  maxChunkBytes: 4 * 1024 * 1024,
+  maxScan: 20000,
 };
 const QR_WAIT_MS = 20000;
 const RECONNECT_BASE_MS = 5000;
@@ -138,6 +168,284 @@ function textOfBaileys(message) {
   return null;
 }
 
+function asNumber(raw) {
+  if (raw == null || raw === '') return 0;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+  if (typeof raw === 'bigint') {
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : 0;
+  }
+  if (typeof raw === 'object') {
+    if (typeof raw.toNumber === 'function') {
+      try {
+        const n = raw.toNumber();
+        if (Number.isFinite(n)) return n;
+      } catch { /* Long grande demais para o teto de chunk */ }
+    }
+    if (raw.low != null || raw.high != null) {
+      const low = Number(raw.low) >>> 0;
+      const high = Number(raw.high) || 0;
+      return high * 4294967296 + low;
+    }
+  }
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function epochSec(raw) {
+  const n = asNumber(raw);
+  return n > 0 ? n : 0;
+}
+
+// Aceita o pacote recente que o WhatsApp manda ao parear. Recusa o arquivo
+// completo, o histórico de status e um chunk grande demais para a memória.
+function shouldSyncHistoryMessage(msg) {
+  if (!msg || msg.syncType == null || msg.syncType === '') return false;
+  const type = asNumber(msg.syncType);
+  if (type === HISTORY_SYNC.FULL || type === HISTORY_SYNC.INITIAL_STATUS_V3) return false;
+  const len = msg.fileLength == null || msg.fileLength === '' ? 0 : asNumber(msg.fileLength);
+  if (len > historyLimits.maxChunkBytes) return false;
+  return type === HISTORY_SYNC.INITIAL_BOOTSTRAP
+    || type === HISTORY_SYNC.RECENT
+    || type === HISTORY_SYNC.PUSH_NAME
+    || type === HISTORY_SYNC.NON_BLOCKING_DATA
+    || type === HISTORY_SYNC.ON_DEMAND;
+}
+
+function skippedJid(jid, B) {
+  if (!jid || typeof jid !== 'string') return true;
+  if ((B && B.isJidGroup && B.isJidGroup(jid)) || jid.endsWith('@g.us')) return true;
+  if ((B && B.isJidBroadcast && B.isJidBroadcast(jid)) || jid.endsWith('@broadcast')) return true;
+  if ((B && B.isJidNewsletter && B.isJidNewsletter(jid)) || jid.endsWith('@newsletter')) return true;
+  return false;
+}
+
+function phoneOf(value) {
+  if (value == null || value === '') return '';
+  const s = String(value);
+  if (s.includes('@')) return phoneFromJid(s);
+  const digits = onlyDigits(s);
+  return digits.length >= 8 ? digits : '';
+}
+
+function statusOfWa(m, out) {
+  const raw = m && m.status;
+  if (raw == null || raw === '') return out ? 'sent' : 'received';
+  if (typeof raw === 'string') {
+    const s = raw.toLowerCase();
+    if (s === 'played' || s === 'read') return 'read';
+    if (s === 'delivered' || s === 'delivery_ack') return 'delivered';
+    if (s === 'server_ack' || s === 'pending' || s === 'sent') return 'sent';
+    if (s === 'error' || s === 'failed') return 'failed';
+  }
+  const n = asNumber(raw);
+  if (n === 5 || n === 4) return 'read';
+  if (n === 3) return 'delivered';
+  if (n === 2 || n === 1) return 'sent';
+  if (n === 0) return 'failed';
+  return out ? 'sent' : 'received';
+}
+
+function ensureHistory(s) {
+  if (!s.historyCounts) s.historyCounts = new Map();
+  if (s.historyTotal == null) s.historyTotal = 0;
+  if (!s.historyNames) s.historyNames = new Map();
+  if (!s.historyLids) s.historyLids = new Map();
+  return s;
+}
+
+function resetHistoryBudget(s) {
+  s.historyCounts = new Map();
+  s.historyTotal = 0;
+}
+
+function rememberHistoryIdentities(s, payload) {
+  ensureHistory(s);
+  const names = s.historyNames;
+  const lids = s.historyLids;
+  const putName = (id, name) => {
+    if (!id || !name || names.has(id) || names.size >= 4000) return;
+    names.set(String(id), String(name).slice(0, 120));
+  };
+  const putLid = (lid, pn) => {
+    if (!lid || !pn || lids.has(lid) || lids.size >= 4000) return;
+    lids.set(String(lid), pn);
+  };
+  for (const c of (payload && payload.contacts) || []) {
+    if (!c) continue;
+    const id = c.id || c.jid;
+    putName(id, c.name || c.notify || c.verifiedName);
+    const pn = c.phoneNumber || c.pnJid;
+    if (id && pn) putLid(id, pn);
+    if (c.lid && pn) putLid(c.lid, pn);
+  }
+  for (const chat of (payload && payload.chats) || []) {
+    if (!chat) continue;
+    putName(chat.id, chat.name || chat.displayName);
+    if (chat.id && (chat.pnJid || chat.phoneNumber)) putLid(chat.id, chat.pnJid || chat.phoneNumber);
+    if (chat.lidJid && chat.pnJid) putLid(chat.lidJid, chat.pnJid);
+  }
+  for (const row of (payload && payload.lidPnMappings) || []) {
+    if (row) putLid(row.lid, row.pn);
+  }
+}
+
+function historyProfileName(s, jid, m, out) {
+  const saved = s.historyNames && s.historyNames.get(jid);
+  if (saved) return saved;
+  if (!out && m && m.pushName) return m.pushName;
+  return null;
+}
+
+function enqueueCrm(s, fn) {
+  const run = (s.crmChain || Promise.resolve()).then(fn, fn);
+  s.crmChain = run.then(() => {}, () => {});
+  return run;
+}
+
+function eligibleHistoryMessage(s, m, B, nowMs, seen) {
+  if (!m || !m.message) return null;
+  const key = m.key || {};
+  const jid = String(key.remoteJid || '');
+  if (!jid || skippedJid(jid, B)) return null;
+  const id = key.id ? String(key.id) : '';
+  if (id && seen.has(id)) return null;
+  if (!textOfBaileys(m.message)) return null;
+  const sec = epochSec(m.messageTimestamp);
+  if (!sec || sec * 1000 < nowMs - historyLimits.maxAgeMs) return null;
+  const phone = phoneOf(jid) || phoneOf(key.remoteJidAlt) || phoneOf(key.senderPn)
+    || (s.historyLids && phoneOf(s.historyLids.get(jid)));
+  if (phone && s.phone && phone === s.phone) return null;
+  if (id) seen.add(id);
+  return { m, jid, sec };
+}
+
+// Fica com as mensagens mais novas que ainda cabem no teto. A ordem em que
+// o Baileys entrega o pacote não importa: o corte é pelo messageTimestamp.
+function pickHistoryBatch(s, messages, B, nowMs) {
+  ensureHistory(s);
+  const list = Array.isArray(messages) ? messages : [];
+  const scanCap = Math.min(list.length, historyLimits.maxScan);
+  const seen = new Set();
+  const newest = new Map();
+  const rows = [];
+  for (let i = 0; i < scanCap; i++) {
+    const row = eligibleHistoryMessage(s, list[i], B, nowMs, seen);
+    if (!row) continue;
+    rows.push(row);
+    if (row.sec > (newest.get(row.jid) || 0)) newest.set(row.jid, row.sec);
+  }
+  const ranked = [...newest.keys()].sort((a, b) => newest.get(b) - newest.get(a));
+  const allowed = new Set();
+  let fresh = 0;
+  const freshRoom = Math.max(0, historyLimits.maxChats - s.historyCounts.size);
+  for (const jid of ranked) {
+    if (s.historyCounts.has(jid)) allowed.add(jid);
+    else if (fresh < freshRoom) { allowed.add(jid); fresh += 1; }
+  }
+  const perJid = new Map();
+  const roomOf = (jid) => Math.max(0, historyLimits.maxPerChat - (s.historyCounts.get(jid) || 0));
+  for (const row of rows) {
+    if (!allowed.has(row.jid)) continue;
+    const room = roomOf(row.jid);
+    if (room <= 0) continue;
+    let bucket = perJid.get(row.jid);
+    if (!bucket) { bucket = []; perJid.set(row.jid, bucket); }
+    if (bucket.length < room) bucket.push(row);
+    else {
+      let oldestI = 0;
+      for (let k = 1; k < bucket.length; k++) if (bucket[k].sec < bucket[oldestI].sec) oldestI = k;
+      if (row.sec > bucket[oldestI].sec) bucket[oldestI] = row;
+    }
+  }
+  let flat = [];
+  for (const bucket of perJid.values()) flat.push(...bucket);
+  flat.sort((a, b) => b.sec - a.sec);
+  const roomTotal = Math.max(0, historyLimits.maxMessages - s.historyTotal);
+  flat = flat.slice(0, roomTotal);
+  flat.sort((a, b) => a.sec - b.sec);
+  return flat;
+}
+
+async function resolveQrPeer(s, key) {
+  const jid = key.remoteJid || '';
+  let phone = phoneOf(jid) || phoneOf(key.remoteJidAlt) || phoneOf(key.senderPn);
+  if (!phone && s.historyLids && s.historyLids.has(jid)) phone = phoneOf(s.historyLids.get(jid));
+  let userId = null;
+  if (!phone && jid.endsWith('@lid')) {
+    try {
+      const map = s.sock && s.sock.signalRepository && s.sock.signalRepository.lidMapping;
+      const pn = map && map.getPNForLID ? await map.getPNForLID(jid) : null;
+      phone = phoneOf(pn);
+    } catch { /* sem mapeamento */ }
+    if (!phone) userId = `lid:${onlyDigits(jid.split('@')[0])}`;
+  }
+  return { phone, userId };
+}
+
+// history: true grava o que já estava no celular. Não abre negócio, não soma
+// não lida e não trata a data como "agora". A mídia não é baixada.
+async function storeQrMessage(s, m, B, opts) {
+  const history = !!(opts && opts.history);
+  const key = (m && m.key) || {};
+  const jid = key.remoteJid || '';
+  if (!m || !m.message || !jid) return 'skip';
+  if (skippedJid(jid, B)) return 'skip';
+  if (key.fromMe && s.pendingIds.has(key.id)) return 'skip';
+  const content = textOfBaileys(m.message);
+  if (!content) return 'skip';
+  const peer = await resolveQrPeer(s, key);
+  if (!peer.phone && !peer.userId) return 'skip';
+  if (peer.phone && s.phone && peer.phone === s.phone) return 'skip';
+  const sec = epochSec(m.messageTimestamp);
+  if (history && (!sec || sec * 1000 < Date.now() - historyLimits.maxAgeMs)) return 'skip';
+  const out = !!key.fromMe;
+  const at = sec ? new Date(sec * 1000).toISOString() : (history ? null : nowIso());
+  const wa = require('./whatsappService');
+  const r = await wa.receiveInbound(s.clientId, {
+    from: peer.phone || null,
+    userId: peer.userId,
+    profileName: history ? historyProfileName(s, jid, m, out) : (out ? null : (m.pushName || null)),
+    text: content.text,
+    type: content.type,
+    waId: key.id ? `qr:${key.id}` : null,
+    at,
+    channel: 'qr',
+    ...(history ? {
+      history: true,
+      direction: out ? 'out' : 'in',
+      touchWindow: !out,
+      createDeal: false,
+      countUnread: false,
+      status: statusOfWa(m, out),
+      ...(out ? { by: { role: 'system', name: 'App do WhatsApp' } } : {}),
+    } : (out ? { direction: 'out', touchWindow: false, createDeal: false, countUnread: false, status: 'sent', by: { role: 'system', name: 'App do WhatsApp' } } : {})),
+  });
+  if (r && r.duplicate) return 'duplicate';
+  if (!r || !r.message) return 'skip';
+  return 'stored';
+}
+
+async function importHistoryPayload(s, payload, B) {
+  if (s.stopping || s.status === 'logged_out' || s.status === 'expired') return 0;
+  const live = s.status === 'connected' || s.status === 'connecting';
+  if (!live && !(await isQrMode(s.clientId))) return 0;
+  const type = payload && payload.syncType != null && payload.syncType !== '' ? asNumber(payload.syncType) : null;
+  if (type === HISTORY_SYNC.FULL || type === HISTORY_SYNC.INITIAL_STATUS_V3) return 0;
+  rememberHistoryIdentities(s, payload);
+  const picked = pickHistoryBatch(s, payload && payload.messages, B, Date.now());
+  let stored = 0;
+  for (const row of picked) {
+    const result = await storeQrMessage(s, row.m, B, { history: true });
+    if (result !== 'stored') continue;
+    s.historyCounts.set(row.jid, (s.historyCounts.get(row.jid) || 0) + 1);
+    s.historyTotal += 1;
+    stored += 1;
+  }
+  if (stored) console.log(`WhatsApp QR: ${stored} mensagem(ns) recente(s) importada(s) para ${s.clientId}.`);
+  return stored;
+}
+
 function publicStatus(s) {
   if (!s) return { status: 'idle', qr: null, pairingCode: null, phone: null, name: null, error: null };
   return {
@@ -191,6 +499,7 @@ function newSession(clientId) {
     pairingPhone: null, phone: null, name: null, error: null, updatedAt: nowIso(),
     stopping: false, retries: 0, replaced: 0, reconnectTimer: null, waiters: [],
     sent: new Map(), pendingIds: new Set(), sendTimes: [], lastSendAt: 0, sendChain: Promise.resolve(),
+    crmChain: Promise.resolve(), historyCounts: new Map(), historyTotal: 0, historyNames: new Map(), historyLids: new Map(),
   };
 }
 
@@ -219,8 +528,10 @@ async function openSocket(s) {
     browser: B.Browsers ? B.Browsers.windows('Chrome') : ['Windows', 'Chrome', '10.0'],
     printQRInTerminal: false,
     markOnlineOnConnect: false,
+    // false = não pede o arquivo completo (requireFullSync) no pareamento.
+    // O histórico recente ainda chega se shouldSyncHistoryMessage aceitar.
     syncFullHistory: false,
-    shouldSyncHistoryMessage: () => false,
+    shouldSyncHistoryMessage,
     generateHighQualityLinkPreview: false,
     getMessage: async (key) => (key && s.sent.get(key.id)) || undefined,
   });
@@ -231,6 +542,10 @@ async function openSocket(s) {
   sock.ev.on('creds.update', () => { Promise.resolve(saveCreds()).catch((e) => console.error('WhatsApp QR: não salvei a sessão:', e && e.message)); });
   sock.ev.on('connection.update', (u) => { onConnectionUpdate(s, sock, u, B).catch((e) => console.error('WhatsApp QR: conexão:', e && e.message)); });
   sock.ev.on('messages.upsert', (ev) => { onMessages(s, ev, B).catch((e) => console.error('WhatsApp QR: mensagem não guardada:', e && e.message)); });
+  sock.ev.on('messaging-history.set', (ev) => {
+    if (s.sock !== sock) return;
+    onHistory(s, ev, B).catch((e) => console.error('WhatsApp QR: histórico não guardado:', e && e.message));
+  });
   return sock;
 }
 
@@ -253,6 +568,9 @@ async function onConnectionUpdate(s, sock, u, B) {
   if (u.connection === 'open') {
     const me = sock.user || {};
     const phone = phoneFromJid(me.id) || onlyDigits(String(me.id || '').split(':')[0].split('@')[0]);
+    // Primeira abertura deste ciclo: o teto recomeça. Se o 515 do pareamento
+    // reconectar no meio da importação, não zera o que já entrou.
+    enqueueCrm(s, async () => { if (!s.historyTotal) resetHistoryBudget(s); });
     touch(s, { status: 'connected', phone, name: me.name || me.verifiedName || null, qrDataUrl: null, pairingCode: null, error: null, retries: 0, replaced: 0 });
     s.registered = true;
     await markConnected(s.clientId, phone);
@@ -316,46 +634,27 @@ function scheduleReconnect(s, ms) {
 }
 
 async function onMessages(s, ev, B) {
-  if (!ev || ev.type !== 'notify') return; // 'append' = histórico/sincronização: ignora
-  if (!(await isQrMode(s.clientId))) return;
-  const wa = require('./whatsappService');
-  for (const m of ev.messages || []) {
-    const key = (m && m.key) || {};
-    const jid = key.remoteJid || '';
-    if (!m.message || !jid) continue;
-    if ((B.isJidGroup && B.isJidGroup(jid)) || jid.endsWith('@g.us')) continue;
-    if ((B.isJidBroadcast && B.isJidBroadcast(jid)) || jid.endsWith('@broadcast')) continue;
-    if (jid.endsWith('@newsletter')) continue;
-    if (key.fromMe && s.pendingIds.has(key.id)) continue; // enviada pelo SID, já gravada
-    const content = textOfBaileys(m.message);
-    if (!content) continue;
-    let phone = phoneFromJid(jid) || phoneFromJid(key.remoteJidAlt) || phoneFromJid(key.senderPn);
-    let userId = null;
-    if (!phone && jid.endsWith('@lid')) {
+  // 'append' é histórico/eco de sincronização. O histórico entra só por
+  // messaging-history.set, já com teto. Aqui ficam as mensagens ao vivo.
+  if (!ev || ev.type !== 'notify') return;
+  const list = ev.messages || [];
+  if (!list.length) return;
+  // Enfileira já, antes de qualquer await, para a gravação não correr em
+  // paralelo com a importação do histórico (as duas mexem na mesma conversa).
+  await enqueueCrm(s, async () => {
+    if (!(await isQrMode(s.clientId))) return;
+    for (const m of list) {
       try {
-        const map = s.sock && s.sock.signalRepository && s.sock.signalRepository.lidMapping;
-        const pn = map && map.getPNForLID ? await map.getPNForLID(jid) : null;
-        phone = phoneFromJid(pn);
-      } catch { /* sem mapeamento */ }
-      if (!phone) userId = `lid:${onlyDigits(jid.split('@')[0])}`;
+        await storeQrMessage(s, m, B, { history: false });
+      } catch (err) {
+        console.error('WhatsApp QR: mensagem não guardada:', err && err.message);
+      }
     }
-    if (!phone && !userId) continue;
-    if (phone && s.phone && phone === s.phone) continue; // conversa consigo mesmo
-    const ts = Number(m.messageTimestamp && (m.messageTimestamp.low != null ? m.messageTimestamp.low : m.messageTimestamp));
-    const at = Number.isFinite(ts) && ts > 0 ? new Date(ts * 1000).toISOString() : nowIso();
-    const out = !!key.fromMe;
-    await wa.receiveInbound(s.clientId, {
-      from: phone || null,
-      userId,
-      profileName: out ? null : (m.pushName || null),
-      text: content.text,
-      type: content.type,
-      waId: key.id ? `qr:${key.id}` : null,
-      at,
-      channel: 'qr',
-      ...(out ? { direction: 'out', touchWindow: false, createDeal: false, countUnread: false, status: 'sent', by: { role: 'system', name: 'App do WhatsApp' } } : {}),
-    });
-  }
+  });
+}
+
+async function onHistory(s, payload, B) {
+  await enqueueCrm(s, () => importHistoryPayload(s, payload, B));
 }
 
 /* ---------- API do módulo ---------- */
@@ -514,6 +813,14 @@ module.exports = {
   // Para os testes.
   _textOfBaileys: textOfBaileys,
   _phoneFromJid: phoneFromJid,
+  _shouldSyncHistoryMessage: shouldSyncHistoryMessage,
+  _pickHistoryBatch: pickHistoryBatch,
+  _historyLimits() { return { ...historyLimits }; },
+  _setHistoryLimits(patch) {
+    const before = { ...historyLimits };
+    if (patch) Object.assign(historyLimits, patch);
+    return before;
+  },
   _setBaileysLoader(fn) { baileysLoader = fn; },
   _setQrLib(fn) { qrLib = fn; },
   _setAuthBase(dir) { authBaseOverride = dir; },

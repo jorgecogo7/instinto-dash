@@ -3531,6 +3531,7 @@
         <p class="footnote" style="border:none; padding:0; margin:0 0 12px;">API oficial da Meta (WhatsApp Cloud API). Copie os IDs do número no WhatsApp Manager, ou conecte o app do celular (coexistência). O token padrão fica só no servidor (WHATSAPP_TOKEN no hPanel). Um token próprio do cliente, se colado abaixo, fica cifrado no servidor e nunca volta para a tela. O cliente vê só se está conectado e o número.</p>
         <div class="cw-qr" id="cwQr">
           <div class="cw-qr-warn">⚠ <b>Conexão por QR code (não oficial).</b> Usa o mesmo caminho do WhatsApp Web, fora da API oficial da Meta. O WhatsApp pode bloquear o número, principalmente com muitas mensagens seguidas. Use só para atendimento normal, nada de disparo em massa.</div>
+          <p class="footnote">Ao escanear o QR, as conversas individuais recentes (cerca de 30 dias) entram sozinhas em Conversas. Grupos e status não entram. Se o número já estava conectado, desconecte e escaneie outra vez para puxar esse histórico.</p>
           <div id="cwQrIdle">
             <button type="button" class="btn-add" id="cwQrBtn" onclick="ccQrStart(false)">Conectar por QR code</button>
           </div>
@@ -15369,7 +15370,11 @@
     if (wa.disconnected && wa.disconnectEvent === 'qr_logged_out') return 'O WhatsApp por QR code foi desconectado no celular. Conecte de novo em "⚙ WhatsApp".';
     if (wa.disconnected) return 'O WhatsApp foi desconectado na Meta (o app do celular saiu da coexistência). Conecte de novo.';
     if (!wa.connected) return clientMode ? 'O WhatsApp ainda não está conectado. Fale com a Instinto Digital para ligar o seu número.' : 'O WhatsApp deste cliente ainda não está conectado. Toque em "⚙ WhatsApp" para ligar o número.';
-    if (wa.displayPhone) return `✅ WhatsApp conectado${wa.mode === 'qr' && !clientMode ? ' por QR code' : ''}: ${wa.displayPhone}`;
+    if (wa.displayPhone) {
+      const base = `✅ WhatsApp conectado${wa.mode === 'qr' && !clientMode ? ' por QR code' : ''}: ${wa.displayPhone}`;
+      if (wa.mode === 'qr' && !clientMode) return `${base}. As conversas recentes do celular entram sozinhas. Se o número já estava conectado, desconecte e escaneie o QR de novo para puxar o histórico.`;
+      return base;
+    }
     return '';
   }
   function ccWaNote(){
@@ -15425,13 +15430,19 @@
     if (now - d < 6 * 864e5) return d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '');
     return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
   }
+  function ccConvEmptyText(){
+    if (ccConv.list.length) return 'Nenhuma conversa com esses filtros.';
+    const wa = ccState.whatsapp || {};
+    if (wa.mode === 'qr' && !CLIENT_MODE) return 'Nenhuma conversa ainda. As conversas recentes do celular entram aqui sozinhas depois de conectar por QR code. Se o número já estava conectado, desconecte e escaneie o QR de novo para puxar o histórico.';
+    return 'Nenhuma conversa ainda. Quando alguém mandar mensagem para o WhatsApp conectado, ela aparece aqui.';
+  }
   function ccRenderConvList(){
     const multi = ccState.funnels.length > 1;
     ccFillSelect('ccConvStage', ccAllStages().map(s => [s.id, multi ? `${s.funnelName}: ${s.name}` : s.name]), 'Todas as etapas');
     const items = ccConvFiltered();
     const box = document.getElementById('ccConvItems');
     if (!ccConv.loaded) { box.innerHTML = '<div class="cc-chat-empty">Carregando…</div>'; return; }
-    if (!items.length) { box.innerHTML = `<div class="cc-chat-empty">${ccConv.list.length ? 'Nenhuma conversa com esses filtros.' : 'Nenhuma conversa ainda. Quando alguém mandar mensagem para o WhatsApp conectado, ela aparece aqui.'}</div>`; return; }
+    if (!items.length) { box.innerHTML = `<div class="cc-chat-empty">${ccConvEmptyText()}</div>`; return; }
     box.innerHTML = items.map(c => {
       const st = c.deal && c.deal.stageName ? { name: c.deal.stageName, color: c.deal.stageColor } : null;
       return `<div class="cc-conv${c.id === ccConv.activeId ? ' active' : ''}${c.unread ? ' unread' : ''}" onclick="ccOpenConv('${escapeAttr(c.id)}')">
