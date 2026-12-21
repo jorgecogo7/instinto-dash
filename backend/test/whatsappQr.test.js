@@ -140,6 +140,11 @@ test('rotas QR: login da agência, QR, conexão, mensagens, envio e logout', asy
     const o = last().opts;
     assert.equal(o.syncFullHistory, false);
     assert.equal(o.markOnlineOnConnect, false);
+    assert.equal(o.shouldSyncHistoryMessage({ syncType: 0 }), true);
+    assert.equal(o.shouldSyncHistoryMessage({ syncType: 3 }), true);
+    assert.equal(o.shouldSyncHistoryMessage({ syncType: 2 }), false);
+    assert.equal(o.shouldSyncHistoryMessage({ syncType: 1 }), false);
+    assert.equal(o.shouldSyncHistoryMessage({ syncType: 3, fileLength: 9 * 1024 * 1024 }), false);
     assert.equal(o.shouldSyncHistoryMessage(), false);
     assert.deepStrictEqual(o.browser.slice(0, 2), ['Windows', 'Chrome']);
     assert.ok(fs.existsSync(path.join(tmp, `c_${CLIENT}`)));
@@ -288,7 +293,7 @@ test('QR expirado sem escanear para a sessão', async () => {
 test('server.js liga a restauração e a versão nova', () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/server.js'), 'utf8');
   assert.match(src, /whatsappQr'\)\.restoreAll\(\)/);
-  assert.match(src, /2026-12-21-whatsapp-qr-conversas/);
+  assert.match(src, /2026-12-21-whatsapp-qr-historico/);
 });
 
 test('Conversas mostra conectado quando a sessão QR está no ar e o cadastro foi apagado', async () => {
@@ -339,6 +344,179 @@ test('Conversas mostra conectado quando a sessão QR está no ar e o cadastro fo
     assert.equal(after.phoneNumberId, '333');
   } finally {
     config.useMockData = prevMock;
+    qr._reset();
+  }
+});
+
+async function connectFresh() {
+  db.contacts = [];
+  db.convs = [];
+  db.messages = [];
+  db.deals = [];
+  db.wa.clear();
+  db.settings[CLIENT] = null;
+  db.numbers.clear();
+  qr._reset();
+  fs.rmSync(path.join(tmp, `c_${CLIENT}`), { recursive: true, force: true });
+  const started = await qr.start(CLIENT, {});
+  assert.equal(started.status, 'qr');
+  last().scan('5511964331403');
+  await qr._sessions.get(CLIENT).crmChain;
+  await tick();
+  assert.equal(qr.getStatus(CLIENT).status, 'connected');
+}
+
+test('messaging-history.set importa 1:1 recente, preserva data e não duplica', async () => {
+  assert.equal(qr._shouldSyncHistoryMessage({ syncType: 3, fileLength: { low: 100, high: 0 } }), true);
+  assert.equal(qr._shouldSyncHistoryMessage({ syncType: 3, fileLength: { low: 0, high: 1 } }), false);
+  assert.equal(qr._shouldSyncHistoryMessage({ syncType: 4 }), true);
+  assert.equal(qr._shouldSyncHistoryMessage({ syncType: 1 }), false);
+
+  await connectFresh();
+  const now = Math.floor(Date.now() / 1000);
+  const iso = (sec) => new Date(sec * 1000).toISOString();
+  const tMariaIn = now - 7200;
+  const tMariaOut = now - 3600;
+  const tJoao = now - 1800;
+  const tPedro = now - 900;
+  const tLia = now - 5000;
+  const tOld = now - 40 * 24 * 60 * 60;
+  const payload = {
+    syncType: 3,
+    contacts: [
+      { id: '5511988887777@s.whatsapp.net', name: 'Maria Souza', notify: 'Mari' },
+      { id: '5511977776666@s.whatsapp.net', notify: 'João' },
+      { id: '99887766@lid', name: 'Lia', phoneNumber: '5511955554444@s.whatsapp.net' },
+    ],
+    chats: [{ id: '5511911112222@s.whatsapp.net', name: 'Pedro' }],
+    lidPnMappings: [{ lid: '99887766@lid', pn: '5511955554444@s.whatsapp.net' }],
+    messages: [
+      { key: { id: 'H-A-IN', remoteJid: '5511988887777@s.whatsapp.net', fromMe: false }, pushName: 'Mari', messageTimestamp: { low: tMariaIn, high: 0 }, message: { conversation: 'Oi, quero orçamento' } },
+      { key: { id: 'H-A-IN', remoteJid: '5511988887777@s.whatsapp.net', fromMe: false }, messageTimestamp: tMariaIn, message: { conversation: 'Oi, quero orçamento' } },
+      { key: { id: 'H-A-OUT', remoteJid: '5511988887777@s.whatsapp.net', fromMe: true }, messageTimestamp: tMariaOut, status: 4, message: { conversation: 'Segue o orçamento' } },
+      { key: { id: 'H-A-IMG', remoteJid: '5511988887777@s.whatsapp.net', fromMe: false }, messageTimestamp: tMariaIn + 10, message: { imageMessage: { caption: 'foto do orçamento' } } },
+      { key: { id: 'H-B', remoteJid: '5511977776666@s.whatsapp.net', fromMe: false }, pushName: 'João', messageTimestamp: tJoao, message: { conversation: 'Tem horário?' } },
+      { key: { id: 'H-C', remoteJid: '5511911112222@s.whatsapp.net', fromMe: true }, pushName: 'Jorge', messageTimestamp: tPedro, message: { conversation: 'Falo amanhã' } },
+      { key: { id: 'H-LID', remoteJid: '99887766@lid', fromMe: false }, pushName: 'Lia push', messageTimestamp: tLia, message: { conversation: 'oi lid' } },
+      { key: { id: 'H-OLD', remoteJid: '5511966665555@s.whatsapp.net', fromMe: false }, messageTimestamp: tOld, message: { conversation: 'muito antiga' } },
+      { key: { id: 'H-G', remoteJid: '1203630@g.us', fromMe: false }, messageTimestamp: now - 100, message: { conversation: 'grupo' } },
+      { key: { id: 'H-S', remoteJid: 'status@broadcast', fromMe: false }, messageTimestamp: now - 100, message: { conversation: 'status' } },
+      { key: { id: 'H-N', remoteJid: '123@newsletter', fromMe: false }, messageTimestamp: now - 100, message: { conversation: 'canal' } },
+      { key: { id: 'H-ME', remoteJid: '5511964331403@s.whatsapp.net', fromMe: false }, messageTimestamp: now - 100, message: { conversation: 'eu mesmo' } },
+      { key: { id: 'H-R', remoteJid: '5511988887777@s.whatsapp.net', fromMe: false }, messageTimestamp: now - 100, message: { reactionMessage: { text: '👍' } } },
+    ],
+  };
+  last().ev.emit('messaging-history.set', payload);
+  await qr._sessions.get(CLIENT).crmChain;
+
+  const ids = db.messages.map((m) => m.waId).sort();
+  assert.deepStrictEqual(ids, ['qr:H-A-IMG', 'qr:H-A-IN', 'qr:H-A-OUT', 'qr:H-B', 'qr:H-C', 'qr:H-LID']);
+  assert.equal(db.deals.length, 0);
+  assert.ok(db.convs.every((c) => c.unread === 0));
+  assert.ok(db.messages.every((m) => m.channel === 'qr'));
+
+  const maria = db.contacts.find((c) => c.phone === '+5511988887777');
+  assert.equal(maria.name, 'Maria Souza');
+  const joao = db.contacts.find((c) => c.phone === '+5511977776666');
+  assert.equal(joao.name, 'João');
+  const pedro = db.contacts.find((c) => c.phone === '+5511911112222');
+  assert.equal(pedro.name, 'Pedro');
+  const lia = db.contacts.find((c) => c.phone === '+5511955554444');
+  assert.equal(lia.name, 'Lia');
+
+  const convOf = (contact) => db.convs.find((c) => c.contactId === contact.id);
+  const mariaConv = convOf(maria);
+  const mariaMsgs = db.messages.filter((m) => m.conversationId === mariaConv.id).sort((a, b) => a.at.localeCompare(b.at));
+  assert.deepStrictEqual(mariaMsgs.map((m) => m.text), ['Oi, quero orçamento', 'foto do orçamento', 'Segue o orçamento']);
+  assert.deepStrictEqual(mariaMsgs.map((m) => m.direction), ['in', 'in', 'out']);
+  assert.equal(mariaMsgs[0].at, iso(tMariaIn));
+  assert.equal(mariaMsgs[1].at, iso(tMariaIn + 10));
+  assert.equal(mariaMsgs[1].type, 'image');
+  assert.equal(mariaMsgs[2].at, iso(tMariaOut));
+  assert.equal(mariaMsgs[2].status, 'read');
+  assert.equal(mariaMsgs[2].by.name, 'App do WhatsApp');
+  assert.equal(mariaConv.lastAt, iso(tMariaOut));
+  assert.equal(mariaConv.lastText, 'Segue o orçamento');
+  assert.equal(mariaConv.lastDirection, 'out');
+  assert.equal(mariaConv.lastInboundAt, iso(tMariaIn + 10));
+  assert.equal(mariaConv.createdAt, iso(tMariaIn));
+
+  const pedroConv = convOf(pedro);
+  assert.equal(pedroConv.lastAt, iso(tPedro));
+  assert.equal(pedroConv.lastDirection, 'out');
+  assert.equal(pedroConv.lastInboundAt, null);
+  const joaoConv = convOf(joao);
+  assert.equal(joaoConv.lastAt, iso(tJoao));
+  assert.equal(joaoConv.lastDirection, 'in');
+  assert.equal(joaoConv.lastInboundAt, iso(tJoao));
+
+  const ordered = [...db.convs].sort((a, b) => String(b.lastAt).localeCompare(String(a.lastAt)));
+  assert.deepStrictEqual(ordered.map((c) => c.contactId), [pedro.id, joao.id, maria.id, lia.id]);
+
+  last().ev.emit('messaging-history.set', payload);
+  await qr._sessions.get(CLIENT).crmChain;
+  assert.equal(db.messages.length, 6);
+  assert.equal(db.contacts.length, 4);
+  assert.equal(db.deals.length, 0);
+
+  last().ev.emit('messaging-history.set', {
+    syncType: 2,
+    messages: [{ key: { id: 'H-FULL', remoteJid: '5511944443333@s.whatsapp.net', fromMe: false }, messageTimestamp: now - 60, message: { conversation: 'arquivo completo' } }],
+  });
+  last().ev.emit('messages.upsert', { type: 'append', messages: [
+    { key: { id: 'H-APPEND', remoteJid: '5511944443333@s.whatsapp.net', fromMe: false }, messageTimestamp: now - 60, message: { conversation: 'append' } },
+  ] });
+  await qr._sessions.get(CLIENT).crmChain;
+  await tick();
+  assert.equal(db.messages.some((m) => m.waId === 'qr:H-FULL' || m.waId === 'qr:H-APPEND'), false);
+
+  last().ev.emit('messages.upsert', { type: 'notify', messages: [
+    { key: { id: 'LIVE1', remoteJid: '5511900001111@s.whatsapp.net', fromMe: false }, pushName: 'Nova', messageTimestamp: now, message: { conversation: 'acabei de chegar' } },
+  ] });
+  await qr._sessions.get(CLIENT).crmChain;
+  assert.equal(db.deals.length, 1);
+  const nova = db.contacts.find((c) => c.phone === '+5511900001111');
+  assert.equal(convOf(nova).unread, 1);
+  assert.ok(db.convs.filter((c) => c.contactId !== nova.id).every((c) => c.unread === 0));
+  qr._reset();
+});
+
+test('messaging-history.set corta pelo teto e fica com o que é mais recente', async () => {
+  const before = qr._setHistoryLimits({ maxChats: 1, maxPerChat: 2, maxMessages: 2 });
+  try {
+    await connectFresh();
+    const now = Math.floor(Date.now() / 1000);
+    const msg = (id, jid, sec, text) => ({ key: { id, remoteJid: jid, fromMe: false }, messageTimestamp: sec, message: { conversation: text } });
+    last().ev.emit('messaging-history.set', {
+      syncType: 0,
+      messages: [
+        msg('old1', '5511910000001@s.whatsapp.net', now - 5000, 'antiga 1'),
+        msg('old2', '5511910000001@s.whatsapp.net', now - 4000, 'antiga 2'),
+        msg('old3', '5511910000001@s.whatsapp.net', now - 3000, 'antiga 3'),
+        msg('new1', '5511920000002@s.whatsapp.net', now - 50, 'nova 1'),
+        msg('new2', '5511920000002@s.whatsapp.net', now - 40, 'nova 2'),
+        msg('new3', '5511920000002@s.whatsapp.net', now - 30, 'nova 3'),
+      ],
+    });
+    await qr._sessions.get(CLIENT).crmChain;
+    assert.deepStrictEqual(db.messages.map((m) => m.text), ['nova 2', 'nova 3']);
+    assert.equal(db.convs.length, 1);
+    assert.equal(db.convs[0].lastText, 'nova 3');
+    assert.equal(db.convs[0].lastAt, new Date((now - 30) * 1000).toISOString());
+    assert.equal(db.convs[0].createdAt, new Date((now - 40) * 1000).toISOString());
+    assert.equal(db.convs[0].unread, 0);
+    assert.equal(db.deals.length, 0);
+
+    last().ev.emit('messaging-history.set', {
+      syncType: 3,
+      messages: [msg('newer', '5511930000003@s.whatsapp.net', now - 10, 'mais nova')],
+    });
+    await qr._sessions.get(CLIENT).crmChain;
+    assert.equal(db.messages.length, 2);
+    assert.equal(db.convs.length, 1);
+    assert.equal(db.messages.some((m) => m.text === 'mais nova'), false);
+  } finally {
+    qr._setHistoryLimits(before);
     qr._reset();
   }
 });

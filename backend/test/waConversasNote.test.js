@@ -14,7 +14,10 @@ const QR_PHONE = '+55 11 96433-1403';
 test('aviso de Conversas reconhece QR conectado e esconde o modo no login do cliente', () => {
   assert.match(ccWaMessage({ connected: false, disconnected: false }, false, false), /ainda não está conectado/);
   assert.match(ccWaMessage({ connected: true, mode: 'qr', displayPhone: QR_PHONE, disconnected: false }, false, false), /WhatsApp conectado por QR code: \+55 11 96433-1403/);
+  assert.match(ccWaMessage({ connected: true, mode: 'qr', displayPhone: QR_PHONE, disconnected: false }, false, false), /conversas recentes/);
+  assert.match(ccWaMessage({ connected: true, mode: 'qr', displayPhone: QR_PHONE, disconnected: false }, false, false), /escaneie o QR de novo/);
   assert.doesNotMatch(ccWaMessage({ connected: true, mode: 'qr', displayPhone: QR_PHONE, disconnected: false }, false, true), /QR code/);
+  assert.doesNotMatch(ccWaMessage({ connected: true, mode: 'qr', displayPhone: QR_PHONE, disconnected: false }, false, true), /escaneie/);
   assert.match(ccWaMessage({ connected: true, mode: 'qr', displayPhone: QR_PHONE }, false, true), /WhatsApp conectado: \+55 11 96433-1403/);
   assert.match(ccWaMessage({ connected: true, mode: 'cloud', displayPhone: '+55 11 90000-0000' }, false, false), /WhatsApp conectado: \+55 11 90000-0000/);
   assert.doesNotMatch(ccWaMessage({ connected: true, mode: 'cloud', displayPhone: '+55 11 90000-0000' }, false, false), /QR code/);
@@ -31,4 +34,7 @@ test('Conversas atualiza o status quando o QR conecta e quando o modal fecha', (
   assert.match(src, /ccMarkQrConnected\(st\.phone\)/);
   assert.match(src, /ccConv\.detail\.windowOpen = true/);
   assert.match(src, /if \(!ccState\.mock && !wa\.connected\)/);
+  assert.match(src, /As conversas recentes do celular entram aqui sozinhas/);
+  assert.match(src, /desconecte e escaneie o QR de novo para puxar o histórico/);
+  assert.match(src, /cerca de 30 dias/);
 });
