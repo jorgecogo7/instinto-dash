@@ -5,6 +5,7 @@ const accountsStore = require('../data/accountsStore');
 const crm = require('./crmService');
 const attribution = require('../lib/attribution');
 const waToken = require('../lib/waToken');
+const crmMedia = require('./crmMedia');
 
 /**
  * WhatsApp do CRM, pela API oficial da Meta (WhatsApp Cloud API).
@@ -70,7 +71,7 @@ function textOf(m) {
     case 'interactive': return (m.interactive && (m.interactive.button_reply || m.interactive.list_reply || {}).title) || '[resposta]';
     case 'image': return (m.image && m.image.caption) || '📷 Imagem';
     case 'video': return (m.video && m.video.caption) || '🎥 Vídeo';
-    case 'audio': return '🎤 Áudio';
+    case 'audio': return (m.audio && m.audio.voice) ? '🎤 Áudio' : '🎵 Áudio';
     case 'document': return `📄 ${(m.document && m.document.filename) || 'Documento'}`;
     case 'sticker': return 'Figurinha';
     case 'location': return '📍 Localização';
@@ -165,6 +166,7 @@ async function receiveInbound(clientId, input) {
     by: opts.by || null,
   };
   if (opts.channel) msg.channel = opts.channel;
+  if (opts.media && opts.media.kind === 'audio') msg.media = opts.media;
   const isNew = await crmStore.addMessage(clientId, msg);
   if (!isNew) return { duplicate: true, contact, conversation: conv };
   const nextMs = Date.parse(ts);
@@ -210,6 +212,18 @@ async function receiveInbound(clientId, input) {
 
 // Uma mensagem do webhook, pronta para o CRM. Reação não vira mensagem.
 // O referral (Click-to-WhatsApp) segue junto para a origem do contato.
+function cloudAudioMedia(m) {
+  if (!m || m.type !== 'audio' || !m.audio) return null;
+  return {
+    kind: 'audio',
+    ptt: !!m.audio.voice,
+    seconds: 0,
+    mime: m.audio.mime_type || 'audio/ogg',
+    available: false,
+    ref: { source: 'cloud', cloudId: m.audio.id || null, mime: m.audio.mime_type || null },
+  };
+}
+
 function inboundFromMessage(m, profileName, userId) {
   const text = textOf(m);
   if (text === null || !m) return null;
@@ -219,10 +233,19 @@ function inboundFromMessage(m, profileName, userId) {
     profileName: profileName || null,
     text,
     type: m.type,
+    media: cloudAudioMedia(m),
     waId: m.id,
     at: m.timestamp ? new Date(Number(m.timestamp) * 1000).toISOString() : null,
     referral: m.referral || null,
   };
+}
+
+function publicMessage(msg) {
+  if (!msg) return msg;
+  const out = { ...msg };
+  if (out.media) out.media = crmMedia.publicAudio(out.media);
+  delete out.clientId;
+  return out;
 }
 
 function contactMaps(contacts) {
@@ -279,6 +302,7 @@ async function handleEchoes(clientId, value, result) {
       userId,
       text,
       type: m.type,
+      media: cloudAudioMedia(m),
       waId: m.id,
       at: tsOf(m) || nowIso(),
       direction: 'out',
@@ -315,6 +339,7 @@ async function handleHistory(clientId, value, result) {
           userId,
           text,
           type: m.type,
+          media: cloudAudioMedia(m),
           waId: m.id,
           at: tsOf(m),
           direction,
@@ -436,7 +461,15 @@ async function handleWebhook(body) {
           const profileName = (m && maps.names.get(m.from)) || (userId && maps.namesByUser.get(userId)) || null;
           const item = inboundFromMessage(m, profileName, userId);
           if (!item) continue;
-          await rememberMessage(clientId, { ...item, at: item.at || nowIso() }, 'messages', result);
+          const stored = await receiveInbound(clientId, { ...item, at: item.at || nowIso() });
+          if (stored && !stored.duplicate) {
+            result.messages += 1;
+            if (stored.message && stored.message.type === 'audio') {
+              ensureMessageMedia(clientId, stored.message.id).catch((err) => {
+                console.warn('WhatsApp: áudio da Cloud API não baixado:', err && err.message);
+              });
+            }
+          } else if (!stored) { /* ignorada */ }
         }
         for (const s of v.statuses || []) {
           if (s && s.id && ['sent', 'delivered', 'read', 'failed'].includes(s.status)) {
@@ -466,7 +499,7 @@ async function listConversations(clientId) {
     const s = d && stageById.get(d.stageId);
     return {
       ...c,
-      contact: { id: ct.id, name: ct.name || ct.phone || 'Sem nome', phone: ct.phone || null, userId: ct.userId || null, tags: ct.tags || [], attribution: ct.attribution || null },
+      contact: { id: ct.id, name: ct.name || ct.phone || 'Sem nome', phone: ct.phone || null, userId: ct.userId || null, tags: ct.tags || [], attribution: ct.attribution || null, avatar: !!ct.id },
       deal: d ? { id: d.id, stageId: d.stageId, stageName: s ? s.name : null, stageColor: s ? s.color : null, funnelId: d.funnelId } : null,
     };
   });
@@ -489,7 +522,13 @@ async function getConversation(clientId, id, { markRead } = {}) {
   // QR code (não oficial) não tem a janela de 24h da Meta.
   if (!windowOpen && (await isQrClient(clientId))) windowOpen = true;
   if (contact) contact.origin = (await crm.originsFor(clientId, [contact.attribution]))[0];
-  return { conversation: conv, messages, contact, deal: deal ? { id: deal.id, stageId: deal.stageId, funnelId: deal.funnelId || null, value: deal.value, name: deal.name } : null, windowOpen };
+  return {
+    conversation: conv,
+    messages: messages.map(publicMessage),
+    contact: contact ? { ...contact, avatar: true } : contact,
+    deal: deal ? { id: deal.id, stageId: deal.stageId, funnelId: deal.funnelId || null, value: deal.value, name: deal.name } : null,
+    windowOpen,
+  };
 }
 
 async function updateConversation(clientId, id, input) {
@@ -612,7 +651,182 @@ async function sendMessage(clientId, convId, text, actor) {
   Object.assign(conv, { lastAt: ts, lastText: body.slice(0, 160), lastDirection: 'out', unread: 0 });
   if (!conv.assignee) conv.assignee = actor.name;
   await crmStore.saveConversation(clientId, conv);
-  return msg;
+  return publicMessage(msg);
+}
+
+async function downloadCloudAudio(clientId, media) {
+  const cloudId = media && media.ref && media.ref.cloudId;
+  if (!cloudId) return null;
+  const settings = await crm.getSettings(clientId);
+  const wa = settings.whatsapp;
+  const token = waToken.tokenFor(wa);
+  if (!token) return null;
+  const metaUrl = `https://graph.facebook.com/${config.whatsapp.apiVersion}/${encodeURIComponent(cloudId)}`;
+  const metaRes = await fetch(metaUrl, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10000) });
+  const meta = await metaRes.json().catch(() => ({}));
+  if (!metaRes.ok || !meta.url) return null;
+  const bin = await fetch(meta.url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
+  if (!bin.ok) return null;
+  const buf = Buffer.from(await bin.arrayBuffer());
+  if (!buf.length || buf.length > crmMedia.LIMITS.maxAudioBytes) return null;
+  return { buffer: buf, mime: meta.mime_type || media.mime || 'audio/ogg' };
+}
+
+async function ensureMessageMedia(clientId, messageId) {
+  const msg = await crmStore.getMessage(clientId, messageId);
+  if (!msg || !msg.media || msg.media.kind !== 'audio') return null;
+  const cached = crmMedia.readAudio(clientId, messageId);
+  if (cached) {
+    if (!msg.media.available) {
+      msg.media.available = true;
+      await crmStore.saveMessage(clientId, msg);
+    }
+    return cached;
+  }
+  let downloaded = null;
+  const source = msg.media.ref && msg.media.ref.source;
+  try {
+    if (source === 'qr' || msg.channel === 'qr') {
+      const buf = await require('./whatsappQr').downloadAudio(clientId, msg.media);
+      if (buf) downloaded = { buffer: buf, mime: msg.media.mime || crmMedia.sniffMime(buf, 'audio/ogg') };
+    } else if (source === 'cloud' || (msg.media.ref && msg.media.ref.cloudId)) {
+      downloaded = await downloadCloudAudio(clientId, msg.media);
+    }
+  } catch (err) {
+    console.warn('WhatsApp: não baixei o áudio:', err && err.message);
+  }
+  if (!downloaded || !downloaded.buffer) {
+    msg.media.available = false;
+    await crmStore.saveMessage(clientId, msg);
+    return null;
+  }
+  const saved = crmMedia.saveAudio(clientId, messageId, downloaded.buffer, downloaded.mime);
+  msg.media.available = !!saved;
+  if (saved) msg.media.mime = saved.mime;
+  await crmStore.saveMessage(clientId, msg);
+  return saved ? { body: downloaded.buffer, mime: saved.mime } : null;
+}
+
+async function getMessageMedia(clientId, convId, messageId) {
+  const conv = await crmStore.getConversation(clientId, convId);
+  if (!conv) throw new CrmError(404, 'Conversa não encontrada.');
+  const msg = await crmStore.getMessage(clientId, messageId);
+  if (!msg || msg.conversationId !== conv.id) throw new CrmError(404, 'Mensagem não encontrada.');
+  if (!msg.media || msg.media.kind !== 'audio') throw new CrmError(404, 'Esta mensagem não tem áudio.');
+  const file = await ensureMessageMedia(clientId, messageId);
+  if (!file) throw new CrmError(404, 'Este áudio não está mais disponível para ouvir.');
+  return file;
+}
+
+async function fetchAvatarBytes(url) {
+  if (!url || typeof url !== 'string' || !/^https:\/\//i.test(url)) return null;
+  const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
+  if (!res.ok) return null;
+  const type = res.headers.get('content-type') || '';
+  if (type && !type.startsWith('image/')) return null;
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (!buf.length || buf.length > crmMedia.LIMITS.maxAvatarBytes) return null;
+  return { buffer: buf, mime: type.split(';')[0] || crmMedia.sniffMime(buf, 'image/jpeg') };
+}
+
+async function getContactAvatar(clientId, contactId) {
+  const contact = await crmStore.getContact(clientId, contactId);
+  if (!contact) throw new CrmError(404, 'Contato não encontrado.');
+  const cached = crmMedia.readAvatar(clientId, contactId);
+  if (cached.status === 'hit') return cached;
+  if (cached.status === 'miss') throw new CrmError(404, 'Sem foto.');
+  const qrMode = await isQrClient(clientId);
+  if (!qrMode) {
+    crmMedia.saveAvatar(clientId, contactId, null);
+    throw new CrmError(404, 'Sem foto.');
+  }
+  const target = contact.phone || contact.userId;
+  if (!target) {
+    crmMedia.saveAvatar(clientId, contactId, null);
+    throw new CrmError(404, 'Sem foto.');
+  }
+  let pic = null;
+  try {
+    const url = await require('./whatsappQr').profilePictureUrl(clientId, target);
+    pic = url ? await fetchAvatarBytes(url) : null;
+  } catch {
+    pic = null;
+  }
+  if (!pic) {
+    crmMedia.saveAvatar(clientId, contactId, null);
+    throw new CrmError(404, 'Sem foto.');
+  }
+  crmMedia.saveAvatar(clientId, contactId, pic.buffer, pic.mime);
+  return { status: 'hit', body: pic.buffer, mime: pic.mime };
+}
+
+async function sendAudioMessage(clientId, convId, buffer, mime, actor) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 32) throw new CrmError(400, 'Grave um áudio para enviar.');
+  if (buffer.length > crmMedia.LIMITS.maxAudioBytes) throw new CrmError(413, 'O áudio é grande demais.');
+  const conv = await crmStore.getConversation(clientId, convId);
+  if (!conv) throw new CrmError(404, 'Conversa não encontrada.');
+  const contact = await crmStore.getContact(clientId, conv.contactId);
+  const qrMode = await isQrClient(clientId);
+  const lidTarget = qrMode && contact && !contact.phone && /^lid:\d+$/.test(String(contact.userId || '')) ? contact.userId : null;
+  if (!contact || (!contact.phone && !lidTarget)) throw new CrmError(400, 'Este contato não tem telefone.');
+  const voice = await crmMedia.toVoiceNote(buffer, mime);
+  if (!voice) throw new CrmError(400, 'Não consegui preparar o áudio.');
+  const ts = nowIso();
+  let msg = {
+    id: uid(), conversationId: conv.id, direction: 'out', type: 'audio', text: '🎤 Áudio',
+    at: ts, status: 'simulated', waId: null, by: { role: actor.role, name: actor.name },
+    media: { kind: 'audio', ptt: true, seconds: 0, mime: voice.mime, available: true },
+  };
+
+  if (qrMode && (!isMock() || require('./whatsappQr').getStatus(clientId).status === 'connected')) {
+    const out = await require('./whatsappQr').sendAudio(clientId, lidTarget || contact.phone, voice.buffer, voice.mime, { ptt: voice.ptt });
+    msg.waId = out.waId;
+    msg.status = 'sent';
+    msg.channel = 'qr';
+  } else if (!isMock()) {
+    const settings = await crm.getSettings(clientId);
+    const wa = settings.whatsapp;
+    if (!wa || !wa.phoneNumberId) throw new CrmError(400, 'O WhatsApp deste CRM ainda não foi conectado.');
+    const token = waToken.tokenFor(wa);
+    if (!token) throw new CrmError(503, 'O WhatsApp ainda não foi configurado no servidor.');
+    const windowOpen = conv.lastInboundAt && Date.now() - new Date(conv.lastInboundAt).getTime() < WINDOW_MS;
+    if (!windowOpen) throw new CrmError(400, 'Passaram mais de 24h desde a última mensagem do contato. A Meta só deixa responder com um modelo aprovado.');
+    const uploaded = await uploadCloudAudio(wa.phoneNumberId, voice.buffer, voice.mime, token);
+    const to = String(contact.phone).replace(/\D/g, '');
+    const data = await callGraph(wa.phoneNumberId, {
+      messaging_product: 'whatsapp', recipient_type: 'individual', to,
+      type: 'audio', audio: { id: uploaded, voice: true },
+    }, token);
+    msg.waId = (data.messages && data.messages[0] && data.messages[0].id) || null;
+    msg.status = 'sent';
+  }
+  crmMedia.saveAudio(clientId, msg.id, voice.buffer, voice.mime);
+  const stored = await crmStore.addMessage(clientId, msg);
+  if (!stored) {
+    msg = { ...msg, id: uid(), waId: msg.waId ? `${msg.waId}:${msg.id}` : null };
+    crmMedia.saveAudio(clientId, msg.id, voice.buffer, voice.mime);
+    await crmStore.addMessage(clientId, msg);
+  }
+  Object.assign(conv, { lastAt: ts, lastText: msg.text, lastDirection: 'out', unread: 0 });
+  if (!conv.assignee) conv.assignee = actor.name;
+  await crmStore.saveConversation(clientId, conv);
+  return publicMessage(msg);
+}
+
+async function uploadCloudAudio(phoneNumberId, buffer, mime, token) {
+  const url = `https://graph.facebook.com/${config.whatsapp.apiVersion}/${encodeURIComponent(phoneNumberId)}/media`;
+  const form = new FormData();
+  form.append('messaging_product', 'whatsapp');
+  form.append('type', mime || 'audio/ogg');
+  form.append('file', new Blob([buffer], { type: mime || 'audio/ogg' }), 'voice.ogg');
+  const res = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.id) {
+    const e = data && data.error;
+    console.warn('WhatsApp: upload de áudio recusado:', e && e.code, e && e.message);
+    throw new CrmError(502, 'A Meta recusou o áudio. Tente de novo.');
+  }
+  return data.id;
 }
 
 // Começa uma conversa com um contato (sem mandar nada ainda).
@@ -747,6 +961,7 @@ async function completeEmbeddedSignup({ accountId, code, wabaId, phoneNumberId }
 
 module.exports = {
   verifyChallenge, signatureOk, handleWebhook, receiveInbound, inboundFromMessage,
-  listConversations, getConversation, updateConversation, sendMessage, openForContact, isMock, connectionView,
+  listConversations, getConversation, updateConversation, sendMessage, sendAudioMessage, openForContact, isMock, connectionView,
+  ensureMessageMedia, getMessageMedia, getContactAvatar, publicMessage,
   embeddedSignupPublic, completeEmbeddedSignup,
 };

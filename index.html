@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Sistema Instinto Digital</title>
 <link rel="icon" id="favicon" type="image/png" href="">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script>
   // Aplica o tema (claro/escuro) o quanto antes, ainda no <head>, pra não
   // "piscar" um tema errado antes do CSS/JS principal carregar.
@@ -22,15 +25,16 @@
 </script>
 <style>
   :root{
-    --bg: #0B0D10;
-    --bg-panel: #14171C;
-    --bg-panel-2: #1B1F26;
-    --bg-panel-3: #21262F;
-    --line: #262B33;
-    --text: #ECEEF1;
-    --text-dim: #8A919C;
-    --amber: #FFB020;
-    --flame: #FF5A1E;
+    --bg: #090B0E;
+    --bg-panel: #12151A;
+    --bg-panel-2: #181C23;
+    --bg-panel-3: #20252E;
+    --line: #2A303A;
+    --text: #F2F4F7;
+    --text-dim: #8E96A3;
+    --amber: #F59E0B;
+    --flame: #F97316;
+    --accent: #F97316;
     --blue: #4C7EFF;
     --green: #35C48A;
     --pink: #E85D9C;
@@ -40,11 +44,11 @@
     --yellow: #E8C547;
     --lime: #8BD450;
     --skyblue: #63B3FF;
-    --radius: 10px;
-    --radius-lg: 16px;
-    --card-border: rgba(255,255,255,0.045);
-    --card-shadow: 0 1px 2px rgba(0,0,0,0.25), 0 10px 26px -16px rgba(0,0,0,0.6);
-    --card-shadow-hover: 0 4px 10px rgba(0,0,0,0.28), 0 16px 34px -14px rgba(0,0,0,0.65);
+    --radius: 12px;
+    --radius-lg: 18px;
+    --card-border: rgba(255,255,255,0.06);
+    --card-shadow: 0 1px 0 rgba(255,255,255,0.03) inset, 0 10px 28px -18px rgba(0,0,0,0.7);
+    --card-shadow-hover: 0 1px 0 rgba(255,255,255,0.04) inset, 0 16px 36px -16px rgba(0,0,0,0.75);
   }
 
   /* ---------- Modo claro ----------
@@ -2364,6 +2368,159 @@
   .today-crm-row{ display:flex; justify-content:space-between; gap:10px; padding:8px 0; border-bottom:1px solid var(--line, rgba(255,255,255,.06)); cursor:pointer; font-size:13px; }
   .today-crm-row:last-child{ border-bottom:none; }
   .today-crm-row .tc-b{ display:flex; gap:10px; flex-wrap:wrap; justify-content:flex-end; }
+
+  /* ---- Repaginação SID: superfícies, CRM, Conversas ---- */
+  body{
+    background:
+      radial-gradient(1200px 500px at 10% -10%, rgba(249,115,22,0.08), transparent 55%),
+      radial-gradient(900px 420px at 100% 0%, rgba(245,158,11,0.05), transparent 50%),
+      var(--bg);
+    letter-spacing: -0.01em;
+  }
+  .sidebar{
+    background: color-mix(in srgb, var(--bg-panel) 92%, #000);
+    border-right: 1px solid var(--card-border);
+    box-shadow: 8px 0 32px -24px rgba(0,0,0,.8);
+  }
+  .brand-mark-img{ filter: drop-shadow(0 0 10px rgba(249,115,22,0.4)); }
+  .nav-item{ border-radius: 12px; }
+  .nav-item.active{
+    background: linear-gradient(90deg, color-mix(in srgb, var(--flame) 18%, transparent), color-mix(in srgb, var(--flame) 6%, transparent));
+    box-shadow: inset 3px 0 0 var(--flame);
+  }
+  .main{ padding: 28px 32px 40px; }
+  .topbar h1{ font-size: 24px; letter-spacing: -0.03em; font-weight: 700; }
+  .kpi, .panel, .cc-table-wrap, .clients-table-wrap{
+    border-color: var(--card-border);
+    box-shadow: var(--card-shadow);
+  }
+  .btn-add{
+    background: linear-gradient(180deg, #FB923C, var(--flame));
+    color: #1A0B04;
+    border-radius: 11px;
+    box-shadow: 0 8px 18px -10px rgba(249,115,22,.8);
+    transition: transform .15s ease, filter .15s ease;
+  }
+  .btn-add:hover{ filter: brightness(1.05); transform: translateY(-1px); }
+  .btn-cancel, .modal-input, .g-tab, .client-select, .date-select{
+    border-radius: 11px;
+    transition: border-color .15s ease, background .15s ease, color .15s ease;
+  }
+  .modal-input:focus{ border-color: color-mix(in srgb, var(--flame) 55%, var(--line)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--flame) 16%, transparent); }
+  .modal-box{ background: var(--bg-panel); }
+  .cc-tabs{ gap: 6px; border-bottom: none; padding: 4px; background: var(--bg-panel); border: 1px solid var(--card-border); border-radius: 14px; }
+  .cc-tab{ border-bottom: none; border-radius: 10px; padding: 8px 12px; }
+  .cc-tab.active{ background: color-mix(in srgb, var(--flame) 14%, transparent); color: var(--text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--flame) 35%, transparent); }
+  .cc-kpis .kpi{ padding: 16px 18px; }
+  .cc-board .crm-col{
+    background: color-mix(in srgb, var(--bg-panel) 88%, transparent);
+    border: 1px solid var(--card-border);
+    border-radius: 18px;
+    min-width: 284px; max-width: 284px;
+  }
+  .cc-board .crm-col-head{ padding: 14px 14px 12px; }
+  .cc-board .crm-card{
+    background: var(--bg-panel-2);
+    border: 1px solid var(--card-border);
+    border-radius: 14px;
+    padding: 12px;
+  }
+  .cc-value, .cc-card-line .cc-value{
+    background: color-mix(in srgb, var(--green) 14%, transparent);
+    color: var(--green);
+    border-radius: 999px;
+    padding: 1px 8px;
+    font-size: 11px;
+  }
+  .cc-inbox{
+    border-radius: 20px;
+    border: 1px solid var(--card-border);
+    box-shadow: var(--card-shadow);
+    background: var(--bg-panel);
+    height: calc(100vh - 250px);
+  }
+  .cc-inbox-list{ background: color-mix(in srgb, var(--bg-panel) 94%, #000); }
+  .cc-inbox-tabs{ padding: 8px; gap: 4px; border-bottom: 1px solid var(--card-border); }
+  .cc-itab{ border-bottom: none; border-radius: 10px; }
+  .cc-itab.active{ background: color-mix(in srgb, var(--flame) 14%, transparent); color: var(--text); }
+  .cc-conv{ padding: 12px 14px; border-bottom: 1px solid var(--card-border); transition: background .15s ease; }
+  .cc-conv:hover{ background: color-mix(in srgb, var(--bg-panel-2) 80%, transparent); }
+  .cc-conv.active{ background: color-mix(in srgb, var(--flame) 10%, transparent); box-shadow: inset 3px 0 0 var(--flame); }
+  .cc-av{
+    overflow: hidden;
+    background: linear-gradient(180deg, #2A313C, #1B2028);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.06);
+    position: relative;
+  }
+  .cc-av img{ width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cc-conv .cc-av{ width: 44px; height: 44px; font-size: 13px; }
+  .cc-unread{ min-width: 18px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--flame) 18%, transparent); }
+  .cc-chat{ background: #0C0F13; }
+  .cc-chat-head{
+    background: color-mix(in srgb, var(--bg-panel) 92%, transparent);
+    backdrop-filter: blur(10px);
+    padding: 12px 16px;
+  }
+  .cc-chat-head .cc-av{ width: 42px; height: 42px; }
+  .cc-msgs{
+    background:
+      radial-gradient(600px 240px at 80% 0%, rgba(249,115,22,0.05), transparent 60%),
+      #0C0F13;
+    gap: 4px;
+    padding: 18px 18px 12px;
+  }
+  .cc-msg{
+    box-shadow: 0 8px 18px -16px rgba(0,0,0,.8);
+    padding: 8px 11px 6px;
+    border-radius: 16px;
+  }
+  .cc-msg.in{ background: #1A1F27; border-color: rgba(255,255,255,.05); }
+  .cc-msg.out{
+    background: linear-gradient(180deg, color-mix(in srgb, var(--flame) 28%, #2A1A10), color-mix(in srgb, var(--flame) 16%, #1A140F));
+    border-color: color-mix(in srgb, var(--flame) 28%, transparent);
+  }
+  .cc-msg.grp{ margin-top: -2px; }
+  .cc-msg.grp.in{ border-top-left-radius: 16px; }
+  .cc-msg.grp.out{ border-top-right-radius: 16px; }
+  .cc-day{ background: rgba(255,255,255,.04); border: 1px solid var(--card-border); }
+  .cc-compose{
+    background: var(--bg-panel);
+    padding: 12px;
+    gap: 8px;
+    align-items: center;
+  }
+  .cc-compose textarea{ border-radius: 16px; min-height: 44px; padding: 11px 14px; }
+  .cc-mic, .cc-audio-play, .cc-audio-speed{
+    border: 1px solid var(--line); background: var(--bg-panel-2); color: var(--text);
+    border-radius: 12px; cursor: pointer; font: inherit;
+  }
+  .cc-mic{ width: 44px; height: 44px; font-size: 18px; flex-shrink: 0; }
+  .cc-mic.rec{ background: color-mix(in srgb, var(--red) 18%, var(--bg-panel-2)); color: var(--red); border-color: color-mix(in srgb, var(--red) 40%, var(--line)); }
+  .cc-recbar{ display: none; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+  .cc-compose.recording .cc-recbar{ display: flex; }
+  .cc-compose.recording textarea, .cc-compose.recording .btn-add, .cc-compose.recording .cc-mic{ display: none; }
+  .cc-recdot{ width: 10px; height: 10px; border-radius: 50%; background: var(--red); box-shadow: 0 0 0 4px rgba(232,81,79,.18); animation: ccPulse 1s infinite; }
+  @keyframes ccPulse{ 50%{ opacity:.45; } }
+  .cc-rectime{ font-variant-numeric: tabular-nums; font-weight: 700; min-width: 44px; }
+  .cc-audio{ display: flex; align-items: center; gap: 8px; min-width: 220px; }
+  .cc-audio-play{ width: 34px; height: 34px; border-radius: 50%; flex-shrink: 0; }
+  .cc-audio-main{ flex: 1; min-width: 0; }
+  .cc-audio-bar{ appearance: none; width: 100%; height: 4px; border-radius: 99px; background: rgba(255,255,255,.12); outline: none; }
+  .cc-audio-bar::-webkit-slider-thumb{ appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #fff; }
+  .cc-audio-meta{ display: flex; justify-content: space-between; font-size: 10.5px; color: var(--text-dim); margin-top: 3px; }
+  .cc-audio-speed{ font-size: 11px; font-weight: 700; padding: 4px 7px; }
+  .cc-audio-miss{ font-size: 12.5px; color: var(--text-dim); }
+  .cc-table-wrap{ border-radius: 16px; }
+  .cc-cname .cc-av{ width: 36px; height: 36px; }
+  [data-theme="light"] body{ background: var(--bg); }
+  [data-theme="light"] .cc-chat, [data-theme="light"] .cc-msgs{ background: #F4F6FA; }
+  [data-theme="light"] .cc-msg.in{ background: #fff; }
+  [data-theme="light"] .cc-av{ background: #E8EDF5; }
+  @media (max-width: 760px){
+    .cc-tabs{ border-radius: 12px; }
+    .cc-inbox{ height: calc(100dvh - 210px); }
+    .cc-audio{ min-width: 180px; }
+  }
 </style>
 </head>
 <body>
@@ -14123,6 +14280,112 @@
   const ccMoney = v => v == null ? '' : Number(v).toLocaleString('pt-BR', { style:'currency', currency:'BRL', minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
   const ccLower = s => String(s || '').toLowerCase();
   const ccInitials = n => String(n || '?').trim().split(/\s+/).slice(0, 2).map(p => p[0] || '').join('').toUpperCase() || '?';
+  const ccAvatarCache = new Map();
+  function ccAvatarHtml(name, contactId){
+    const initials = escapeHtml(ccInitials(name));
+    if (!contactId) return `<span class="cc-av">${initials}</span>`;
+    return `<span class="cc-av" data-av="${escapeAttr(contactId)}">${initials}</span>`;
+  }
+  async function ccHydrateAvatars(root){
+    const box = root || document;
+    const nodes = [...box.querySelectorAll('.cc-av[data-av]')];
+    for (const el of nodes) {
+      const id = el.getAttribute('data-av');
+      if (!id || el.querySelector('img')) continue;
+      if (ccAvatarCache.has(id)) {
+        const url = ccAvatarCache.get(id);
+        if (url) el.innerHTML = `<img alt="" src="${url}">`;
+        continue;
+      }
+      try {
+        const res = await fetch(ccUrl(`/contacts/${encodeURIComponent(id)}/avatar`), { headers: authHeaders() });
+        if (!res.ok) { ccAvatarCache.set(id, null); continue; }
+        const blob = await res.blob();
+        if (!blob || !String(blob.type || '').startsWith('image/')) { ccAvatarCache.set(id, null); continue; }
+        const url = URL.createObjectURL(blob);
+        ccAvatarCache.set(id, url);
+        if (el.isConnected && el.getAttribute('data-av') === id) el.innerHTML = `<img alt="" src="${url}">`;
+      } catch (e) { ccAvatarCache.set(id, null); }
+    }
+  }
+  function ccAudioSecs(s){
+    s = Math.max(0, Math.round(Number(s) || 0));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }
+  function ccAudioHtml(m){
+    const media = m.media || {};
+    if (media.available === false && !media.kind) return `<div class="cc-audio-miss">🎤 Áudio indisponível</div>`;
+    if (m.type === 'audio' && media.available === false) return `<div class="cc-audio-miss">🎤 Áudio indisponível</div>`;
+    const sec = media.seconds || 0;
+    return `<div class="cc-audio" data-msg="${escapeAttr(m.id)}" data-conv="${escapeAttr(m.conversationId || (ccConv.detail && ccConv.detail.conversation.id) || '')}">
+      <button type="button" class="cc-audio-play" aria-label="Ouvir áudio">▶</button>
+      <div class="cc-audio-main">
+        <input class="cc-audio-bar" type="range" min="0" max="1000" value="0" aria-label="Progresso do áudio">
+        <div class="cc-audio-meta"><span class="cc-audio-cur">0:00</span><span>${escapeHtml(ccAudioSecs(sec))}</span></div>
+      </div>
+      <button type="button" class="cc-audio-speed">1x</button>
+    </div>`;
+  }
+  const ccAudioEls = new Map();
+  async function ccEnsureAudio(convId, msgId){
+    const key = `${convId}:${msgId}`;
+    if (ccAudioEls.has(key)) return ccAudioEls.get(key);
+    const res = await fetch(ccUrl(`/conversations/${encodeURIComponent(convId)}/messages/${encodeURIComponent(msgId)}/media`), { headers: authHeaders() });
+    if (!res.ok) throw new Error('unavailable');
+    const blob = await res.blob();
+    const audio = new Audio(URL.createObjectURL(blob));
+    ccAudioEls.set(key, audio);
+    return audio;
+  }
+  function ccBindAudio(root){
+    (root || document).querySelectorAll('.cc-audio').forEach(box => {
+      if (box.dataset.bound) return;
+      box.dataset.bound = '1';
+      const play = box.querySelector('.cc-audio-play');
+      const bar = box.querySelector('.cc-audio-bar');
+      const cur = box.querySelector('.cc-audio-cur');
+      const speedBtn = box.querySelector('.cc-audio-speed');
+      const speeds = [1, 1.5, 2];
+      let speedI = 0;
+      let audio = null;
+      const convId = box.dataset.conv;
+      const msgId = box.dataset.msg;
+      play.onclick = async () => {
+        try {
+          if (!audio) audio = await ccEnsureAudio(convId, msgId);
+          audio.playbackRate = speeds[speedI];
+          if (audio.paused) {
+            document.querySelectorAll('audio').forEach(() => {});
+            for (const a of ccAudioEls.values()) if (a !== audio) a.pause();
+            await audio.play();
+            play.textContent = '❚❚';
+          } else {
+            audio.pause();
+            play.textContent = '▶';
+          }
+        } catch (e) {
+          box.outerHTML = '<div class="cc-audio-miss">🎤 Áudio indisponível</div>';
+        }
+      };
+      speedBtn.onclick = () => {
+        speedI = (speedI + 1) % speeds.length;
+        speedBtn.textContent = `${speeds[speedI]}x`;
+        if (audio) audio.playbackRate = speeds[speedI];
+      };
+      bar.oninput = () => {
+        if (!audio || !audio.duration) return;
+        audio.currentTime = (Number(bar.value) / 1000) * audio.duration;
+      };
+      const tick = () => {
+        if (!audio) return;
+        const d = audio.duration || 0;
+        bar.value = d ? String(Math.round((audio.currentTime / d) * 1000)) : '0';
+        cur.textContent = ccAudioSecs(audio.currentTime);
+        if (audio.ended) play.textContent = '▶';
+      };
+      box._tick = setInterval(tick, 200);
+    });
+  }
   function ccAgo(iso){
     if (!iso) return '';
     const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
@@ -14897,7 +15160,7 @@
       const id = escapeAttr(c.id);
       const st = c.deal && c.deal.stage;
       return `<tr>
-        <td class="cc-td-name"><div class="cc-cname"><span class="cc-av">${escapeHtml(ccInitials(c.name))}</span><div style="min-width:0;"><div>${escapeHtml(c.name || 'Sem nome')}</div><div class="cc-dim">${escapeHtml(c.email || c.company || '')}</div></div></div></td>
+        <td class="cc-td-name"><div class="cc-cname">${ccAvatarHtml(c.name, c.id)}<div style="min-width:0;"><div>${escapeHtml(c.name || 'Sem nome')}</div><div class="cc-dim">${escapeHtml(c.email || c.company || '')}</div></div></div></td>
         <td data-l="Origem">${ccOriginInline(c.origin)}</td>
         <td class="cc-td-empty" data-l="Etiquetas">${(c.tags || []).map(ccTagChip).join(' ')}</td>
         <td data-l="Última conversa">${c.lastConversationAt ? `<a href="#" class="cc-wa" onclick="event.preventDefault(); ccGoConv('${escapeAttr(c.conversationId)}')">${escapeHtml(ccAgo(c.lastConversationAt))}</a>` : '<span class="cc-dim">Nenhuma</span>'}</td>
@@ -14910,6 +15173,7 @@
         </div></td>
       </tr>`;
     }).join('');
+    ccHydrateAvatars(body);
   }
   function ccOpenContact(id){
     const c = id ? ccContacts.find(x => x.id === id) : null;
@@ -15352,7 +15616,7 @@
     if (clientId !== WS || seq !== ccConvSeq) return;
     ccSetUnread(ccConv.list.reduce((s, c) => s + (c.unread || 0), 0));
     ccWaNote();
-    if (waRev === ccWaRev && ccConv.detail && document.getElementById('ccMsgText')) ccRenderChat(false);
+    if (waRev === ccWaRev && ccConv.detail && document.getElementById('ccMsgText') && !ccRec.active) ccRenderChat(false);
     ccTopActions();
     ccRenderConvList();
     if (ccConv.pendingOpen) {
@@ -15446,7 +15710,7 @@
     box.innerHTML = items.map(c => {
       const st = c.deal && c.deal.stageName ? { name: c.deal.stageName, color: c.deal.stageColor } : null;
       return `<div class="cc-conv${c.id === ccConv.activeId ? ' active' : ''}${c.unread ? ' unread' : ''}" onclick="ccOpenConv('${escapeAttr(c.id)}')">
-        <span class="cc-av">${escapeHtml(ccInitials(c.contact.name))}</span>
+        ${ccAvatarHtml(c.contact.name, c.contact.id)}
         <span class="cc-conv-name">${escapeHtml(c.contact.name)}</span>
         <span class="cc-conv-time">${escapeHtml(ccShortTime(c.lastAt))}</span>
         <span class="cc-conv-last">${c.lastDirection === 'out' ? 'Você: ' : ''}${escapeHtml(c.lastText || 'Sem mensagens ainda')}</span>
@@ -15454,6 +15718,7 @@
         <span class="cc-conv-meta">${ccStageChip(st)}${c.assignee ? `<span class="cc-owner">👤 ${escapeHtml(c.assignee)}</span>` : ''}${c.status === 'closed' ? '<span class="cc-owner">Encerrada</span>' : ''}</span>
       </div>`;
     }).join('');
+    ccHydrateAvatars(box);
   }
   async function ccOpenConv(id, silent){
     const chat = document.getElementById('ccChat');
@@ -15467,8 +15732,15 @@
         <div class="cc-msgs" id="ccMsgs"><div class="cc-chat-empty">Carregando…</div></div>
         <div class="cc-window" id="ccWindow" style="display:none;"></div>
         <form class="cc-compose" id="ccCompose" onsubmit="ccSend(event)">
+          <button type="button" class="cc-mic" id="ccMicBtn" title="Gravar áudio" aria-label="Gravar áudio" onclick="ccStartRec()">🎤</button>
           <textarea class="modal-input" id="ccMsgText" rows="1" maxlength="4096" placeholder="Escreva uma mensagem" onkeydown="if(event.key==='Enter' && !event.shiftKey && !window.matchMedia('(max-width: 760px)').matches){ event.preventDefault(); ccSend(event); }" oninput="this.style.height='auto'; this.style.height=Math.min(this.scrollHeight,120)+'px'"></textarea>
           <button type="submit" class="btn-add" id="ccSendBtn">Enviar</button>
+          <div class="cc-recbar" id="ccRecBar">
+            <button type="button" class="btn-cancel" onclick="ccCancelRec()">Cancelar</button>
+            <span class="cc-recdot" aria-hidden="true"></span>
+            <span class="cc-rectime" id="ccRecTime">0:00</span>
+            <button type="button" class="btn-add" id="ccRecSend" onclick="ccSendRec()">Enviar áudio</button>
+          </div>
         </form>`;
     }
     try {
@@ -15480,7 +15752,7 @@
       if (li && li.unread) { li.unread = 0; ccSetUnread(ccConv.list.reduce((s, c) => s + (c.unread || 0), 0)); ccRenderConvList(); }
       const d = ccState.deals.find(x => x.contactId === data.contact?.id);
       if (d && d.unread) { d.unread = 0; ccRender(); }
-      ccRenderChat(prevCount !== data.messages.length);
+      if (!ccRec.active) ccRenderChat(prevCount !== data.messages.length);
     } catch (e) {
       if (!silent) document.getElementById('ccMsgs').innerHTML = `<div class="cc-chat-empty">Não consegui abrir a conversa: ${escapeHtml(e.message)}</div>`;
     }
@@ -15506,7 +15778,7 @@
     const names = [...new Set([ccState.me, conv.assignee, ...ccState.deals.map(d => d.owner)].filter(Boolean))];
     document.getElementById('ccChatHead').innerHTML = `
       <button type="button" class="btn-cancel cc-back" onclick="ccCloseChat()" aria-label="Voltar">←</button>
-      <span class="cc-av">${escapeHtml(ccInitials(ct.name))}</span>
+      ${ccAvatarHtml(ct.name, ct.id)}
       <div class="cc-chat-who"><b>${escapeHtml(ct.name || ct.phone || 'Sem nome')}</b><span>${escapeHtml(ct.phone || (ct.userId ? `ID ${ct.userId}` : ''))} ${ccStageChip(st)}</span>${ct.origin ? `<div class="cc-origin-line">${ccOriginInline(ct.origin)}</div>` : ''}</div>
       <div class="cc-chat-actions">
         <select class="modal-input" onchange="ccAssign(this.value)" aria-label="Responsável">
@@ -15519,13 +15791,19 @@
     let lastDay = '';
     const today = new Date().toDateString(), yest = new Date(Date.now() - 864e5).toDateString();
     const msgs = document.getElementById('ccMsgs');
+    let prevDir = '';
     msgs.innerHTML = data.messages.length ? data.messages.map(m => {
       const d = new Date(m.at), ds = d.toDateString();
       let sep = '';
-      if (ds !== lastDay) { lastDay = ds; sep = `<div class="cc-day">${ds === today ? 'Hoje' : ds === yest ? 'Ontem' : d.toLocaleDateString('pt-BR')}</div>`; }
+      if (ds !== lastDay) { lastDay = ds; prevDir = ''; sep = `<div class="cc-day">${ds === today ? 'Hoje' : ds === yest ? 'Ontem' : d.toLocaleDateString('pt-BR')}</div>`; }
       const who = m.direction === 'out' && m.by?.name ? `${escapeHtml(m.by.name)} · ` : '';
-      return `${sep}<div class="cc-msg ${m.direction === 'out' ? 'out' : 'in'}">${escapeHtml(m.text || '')}<div class="cc-msg-meta">${who}${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}${ccMsgStatus(m)}</div></div>`;
+      const grouped = prevDir === m.direction ? ' grp' : '';
+      prevDir = m.direction;
+      const body = m.type === 'audio' ? ccAudioHtml(m) : escapeHtml(m.text || '');
+      return `${sep}<div class="cc-msg ${m.direction === 'out' ? 'out' : 'in'}${grouped}">${body}<div class="cc-msg-meta">${who}${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}${ccMsgStatus(m)}</div></div>`;
     }).join('') : '<div class="cc-chat-empty">Nenhuma mensagem ainda.</div>';
+    ccBindAudio(msgs);
+    ccHydrateAvatars(document.getElementById('ccChatHead'));
     if (scroll) msgs.scrollTop = msgs.scrollHeight;
     const win = document.getElementById('ccWindow');
     const wa = ccState.whatsapp || {};
@@ -15537,6 +15815,92 @@
     win.textContent = block;
     document.getElementById('ccMsgText').disabled = !!block;
     document.getElementById('ccSendBtn').disabled = !!block;
+    const mic = document.getElementById('ccMicBtn');
+    if (mic) mic.disabled = !!block;
+  }
+  const ccRec = { active: false, rec: null, chunks: [], stream: null, started: 0, timer: null };
+  function ccPickMime(){
+    const types = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
+    if (!window.MediaRecorder) return '';
+    return types.find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+  }
+  function ccRecTick(){
+    const el = document.getElementById('ccRecTime');
+    if (el) el.textContent = ccAudioSecs((Date.now() - ccRec.started) / 1000);
+  }
+  async function ccStartRec(){
+    if (ccRec.active) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+      alert('Este navegador não grava áudio. Tente o Chrome ou o Edge.');
+      return;
+    }
+    try {
+      ccRec.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e) {
+      alert('Não consegui usar o microfone. Autorize o acesso e tente de novo.');
+      return;
+    }
+    const mime = ccPickMime();
+    ccRec.chunks = [];
+    try {
+      ccRec.rec = mime ? new MediaRecorder(ccRec.stream, { mimeType: mime }) : new MediaRecorder(ccRec.stream);
+    } catch (e) {
+      ccRec.stream.getTracks().forEach(t => t.stop());
+      alert('Não consegui começar a gravação.');
+      return;
+    }
+    ccRec.rec.ondataavailable = ev => { if (ev.data && ev.data.size) ccRec.chunks.push(ev.data); };
+    ccRec.rec.start();
+    ccRec.active = true;
+    ccRec.started = Date.now();
+    ccRec.timer = setInterval(ccRecTick, 250);
+    ccRecTick();
+    const form = document.getElementById('ccCompose');
+    if (form) form.classList.add('recording');
+  }
+  function ccStopTracks(){
+    if (ccRec.timer) { clearInterval(ccRec.timer); ccRec.timer = null; }
+    if (ccRec.stream) ccRec.stream.getTracks().forEach(t => t.stop());
+    ccRec.stream = null;
+    ccRec.rec = null;
+    ccRec.active = false;
+    const form = document.getElementById('ccCompose');
+    if (form) form.classList.remove('recording');
+  }
+  function ccCancelRec(){
+    if (ccRec.rec && ccRec.rec.state !== 'inactive') try { ccRec.rec.stop(); } catch (e) {}
+    ccRec.chunks = [];
+    ccStopTracks();
+  }
+  function ccSendRec(){
+    if (!ccRec.rec) return;
+    const rec = ccRec.rec;
+    rec.onstop = async () => {
+      const mime = rec.mimeType || 'audio/webm';
+      const blob = new Blob(ccRec.chunks, { type: mime });
+      ccStopTracks();
+      if (!blob.size) { alert('A gravação ficou vazia. Tente de novo.'); return; }
+      const id = ccConv.activeId;
+      if (!id) return;
+      try {
+        const res = await fetch(ccUrl(`/conversations/${encodeURIComponent(id)}/audio`), {
+          method: 'POST',
+          headers: { ...authHeaders(), 'Content-Type': mime },
+          body: blob,
+        });
+        if (res.status === 401) { logout(); throw new Error('Sessão expirada.'); }
+        const msg = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(msg.error || `Erro ${res.status}`);
+        if (ccConv.detail && ccConv.detail.conversation.id === id) {
+          ccConv.detail.messages.push(msg);
+          if (!ccConv.detail.conversation.assignee) ccConv.detail.conversation.assignee = ccState.me;
+          ccRenderChat(true);
+        }
+        const li = ccConv.list.find(c => c.id === id);
+        if (li) { Object.assign(li, { lastAt: msg.at, lastText: (msg.text || '🎤 Áudio').slice(0, 160), lastDirection: 'out', assignee: li.assignee || ccState.me }); ccRenderConvList(); }
+      } catch (e) { alert(`Não consegui enviar o áudio: ${e.message}`); }
+    };
+    try { rec.stop(); } catch (e) { ccStopTracks(); }
   }
   async function ccSend(ev){
     ev.preventDefault();

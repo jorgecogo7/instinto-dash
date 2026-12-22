@@ -46,12 +46,14 @@ Object.assign(crmStore, {
   listContacts: async (c) => db.contacts.filter((x) => x.clientId === c).map(clone),
   addMessage: async (c, m) => { if (m.waId && db.wa.has(m.waId)) return false; if (m.waId) db.wa.add(m.waId); db.messages.push(clone({ ...m, clientId: c })); return true; },
   listMessages: async (c, convId) => db.messages.filter((m) => m.clientId === c && m.conversationId === convId).map(clone),
+  getMessage: async (c, id) => clone(db.messages.find((m) => m.clientId === c && m.id === id)) || null,
+  saveMessage: async (c, m) => { const i = db.messages.findIndex((x) => x.id === m.id); if (i >= 0) db.messages[i] = clone({ ...m, clientId: c }); return m; },
   setPhoneNumber: async (c, id) => { for (const [k, o] of db.numbers) if (o === c) db.numbers.delete(k); if (id) db.numbers.set(String(id), c); return true; },
 });
 accountsStore.getById = async (id) => (id === CLIENT ? { id: CLIENT, name: 'Instinto Digital' } : null);
 
 /* ---- Baileys simulado ---- */
-const fake = { sockets: [], sent: [], presence: [], pairing: [], loggedOut: 0 };
+const fake = { sockets: [], sent: [], presence: [], pairing: [], loggedOut: 0, audioBuf: null, avatars: {} };
 function makeFakeBaileys() {
   return {
     DisconnectReason: { loggedOut: 401, restartRequired: 515, connectionReplaced: 440, timedOut: 408 },
@@ -71,7 +73,9 @@ function makeFakeBaileys() {
         opts, ev, user: null,
         requestPairingCode: async (phone) => { fake.pairing.push(phone); return 'ABCD1234'; },
         sendPresenceUpdate: async (p, jid) => { fake.presence.push([p, jid]); },
-        sendMessage: async (jid, content, o) => { fake.sent.push({ jid, content, o }); return { key: { id: o.messageId, remoteJid: jid, fromMe: true }, message: { conversation: content.text } }; },
+        sendMessage: async (jid, content, o) => { fake.sent.push({ jid, content, o }); return { key: { id: o.messageId, remoteJid: jid, fromMe: true }, message: content.audio ? { audioMessage: { ptt: !!content.ptt, mimetype: content.mimetype } } : { conversation: content.text } }; },
+        downloadMediaMessage: async () => fake.audioBuf || Buffer.from('OggSfake-audio-bytes-for-test-padding'),
+        profilePictureUrl: async (jid) => fake.avatars[jid] || null,
         logout: async () => { fake.loggedOut += 1; },
         end: () => {},
         // helpers do teste
@@ -293,7 +297,7 @@ test('QR expirado sem escanear para a sessão', async () => {
 test('server.js liga a restauração e a versão nova', () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/server.js'), 'utf8');
   assert.match(src, /whatsappQr'\)\.restoreAll\(\)/);
-  assert.match(src, /2026-12-21-whatsapp-qr-historico/);
+  assert.match(src, /2026-12-22-crm-audio-avatars/);
 });
 
 test('Conversas mostra conectado quando a sessão QR está no ar e o cadastro foi apagado', async () => {

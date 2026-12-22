@@ -230,6 +230,21 @@ async function updateMessageStatusByWaId(clientId, waId, status) {
   return true;
 }
 
+async function getMessage(clientId, id) {
+  await db.ensureCrmTables();
+  const [rows] = await db.getPool().query('SELECT data FROM crm_messages WHERE client_id = ? AND id = ?', [need(clientId), String(id)]);
+  return rows.length ? parse(rows[0].data) : null;
+}
+
+async function saveMessage(clientId, msg) {
+  await db.ensureCrmTables();
+  const [result] = await db.getPool().query(
+    'UPDATE crm_messages SET data = ? WHERE client_id = ? AND id = ?',
+    [JSON.stringify({ ...msg, clientId }), need(clientId), msg.id],
+  );
+  return result.affectedRows > 0 ? msg : null;
+}
+
 /* ---------- Número de WhatsApp -> cliente ---------- */
 async function clientIdForPhoneNumber(phoneNumberId) {
   await db.ensureCrmTables();
@@ -281,6 +296,6 @@ module.exports = {
   getSettings, saveSettings, phoneKey,
   listContacts, getContact, findContactByPhone, findContactByUserId, addContact, saveContact, removeContact,
   listConversations, getConversation, getConversationByContact, saveConversation,
-  listMessages, addMessage, updateMessageStatusByWaId,
+  listMessages, addMessage, updateMessageStatusByWaId, getMessage, saveMessage,
   clientIdForPhoneNumber, clientIdForWhatsappAccount, setPhoneNumber,
 };

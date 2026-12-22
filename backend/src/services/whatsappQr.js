@@ -156,7 +156,7 @@ function textOfBaileys(message) {
   if (m.extendedTextMessage) return { type: 'text', text: m.extendedTextMessage.text || '' };
   if (m.imageMessage) return { type: 'image', text: m.imageMessage.caption || '📷 Imagem' };
   if (m.videoMessage) return { type: 'video', text: m.videoMessage.caption || '🎥 Vídeo' };
-  if (m.audioMessage) return { type: 'audio', text: '🎤 Áudio' };
+  if (m.audioMessage) return { type: 'audio', text: m.audioMessage.ptt ? '🎤 Áudio' : '🎵 Áudio' };
   if (m.documentMessage) return { type: 'document', text: `📄 ${m.documentMessage.fileName || 'Documento'}` };
   if (m.stickerMessage) return { type: 'sticker', text: 'Figurinha' };
   if (m.locationMessage || m.liveLocationMessage) return { type: 'location', text: '📍 Localização' };
@@ -166,6 +166,72 @@ function textOfBaileys(message) {
   if (m.templateButtonReplyMessage) return { type: 'button', text: m.templateButtonReplyMessage.selectedDisplayText || '[resposta]' };
   if (m.pollCreationMessage || m.pollCreationMessageV3) return { type: 'poll', text: '📊 Enquete' };
   return null;
+}
+
+function bufB64(v) {
+  if (!v) return null;
+  if (Buffer.isBuffer(v)) return v.toString('base64');
+  if (v instanceof Uint8Array) return Buffer.from(v).toString('base64');
+  if (typeof v === 'string') return v;
+  if (Array.isArray(v)) return Buffer.from(v).toString('base64');
+  if (v.data) {
+    try { return Buffer.from(v.data).toString('base64'); } catch { return null; }
+  }
+  return null;
+}
+
+function fromB64(v) {
+  if (!v) return undefined;
+  if (Buffer.isBuffer(v)) return v;
+  try { return Buffer.from(String(v), 'base64'); } catch { return undefined; }
+}
+
+// Guarda só o necessário para baixar o áudio depois. A chave não vai para a tela.
+function mediaOfBaileys(message, key) {
+  const m = unwrap(message);
+  const audio = m && m.audioMessage;
+  if (!audio) return null;
+  return {
+    kind: 'audio',
+    ptt: !!audio.ptt,
+    seconds: asNumber(audio.seconds) || 0,
+    mime: audio.mimetype || 'audio/ogg; codecs=opus',
+    available: false,
+    ref: {
+      source: 'qr',
+      key: key ? { id: key.id || null, remoteJid: key.remoteJid || null, fromMe: !!key.fromMe, participant: key.participant || null } : null,
+      url: audio.url || null,
+      directPath: audio.directPath || null,
+      mediaKey: bufB64(audio.mediaKey),
+      fileEncSha256: bufB64(audio.fileEncSha256),
+      fileSha256: bufB64(audio.fileSha256),
+      mediaKeyTimestamp: audio.mediaKeyTimestamp != null ? asNumber(audio.mediaKeyTimestamp) : null,
+      mimetype: audio.mimetype || null,
+      fileLength: audio.fileLength != null ? asNumber(audio.fileLength) : null,
+    },
+  };
+}
+
+function waMessageFromMedia(media) {
+  const ref = media && media.ref;
+  if (!ref || ref.source !== 'qr' || !ref.mediaKey) return null;
+  return {
+    key: ref.key || {},
+    message: {
+      audioMessage: {
+        url: ref.url || undefined,
+        directPath: ref.directPath || undefined,
+        mediaKey: fromB64(ref.mediaKey),
+        fileEncSha256: fromB64(ref.fileEncSha256),
+        fileSha256: fromB64(ref.fileSha256),
+        mediaKeyTimestamp: ref.mediaKeyTimestamp || undefined,
+        mimetype: ref.mimetype || media.mime || 'audio/ogg; codecs=opus',
+        ptt: !!media.ptt,
+        seconds: media.seconds || 0,
+        fileLength: ref.fileLength || undefined,
+      },
+    },
+  };
 }
 
 function asNumber(raw) {
@@ -408,6 +474,7 @@ async function storeQrMessage(s, m, B, opts) {
     profileName: history ? historyProfileName(s, jid, m, out) : (out ? null : (m.pushName || null)),
     text: content.text,
     type: content.type,
+    media: mediaOfBaileys(m.message, key),
     waId: key.id ? `qr:${key.id}` : null,
     at,
     channel: 'qr',
@@ -423,6 +490,12 @@ async function storeQrMessage(s, m, B, opts) {
   });
   if (r && r.duplicate) return 'duplicate';
   if (!r || !r.message) return 'skip';
+  if (!history && r.message.type === 'audio' && r.message.media) {
+    const waSvc = require('./whatsappService');
+    waSvc.ensureMessageMedia(s.clientId, r.message.id).catch((err) => {
+      console.warn('WhatsApp QR: áudio não baixado:', err && err.message);
+    });
+  }
   return 'stored';
 }
 
@@ -784,6 +857,102 @@ async function sendText(clientId, to, text) {
   return p;
 }
 
+function jidOfTarget(to) {
+  if (/^lid:\d{5,}$/.test(String(to))) return `${String(to).slice(4)}@lid`;
+  const digits = onlyDigits(to);
+  if (digits.length < 10 || digits.length > 15) throw new CrmError(400, 'Telefone do contato inválido.');
+  return `${digits}@s.whatsapp.net`;
+}
+
+async function sendAudio(clientId, to, buffer, mime, { ptt = true } = {}) {
+  const id = safeId(clientId);
+  const s = sessions.get(id);
+  if (!s || !s.sock || s.status !== 'connected') {
+    throw new CrmError(503, 'O WhatsApp por QR code está reconectando ou desconectado. Tente de novo em instantes ou conecte em "⚙ WhatsApp".');
+  }
+  const jid = jidOfTarget(to);
+  if (!Buffer.isBuffer(buffer) || !buffer.length) throw new CrmError(400, 'Grave um áudio para enviar.');
+  checkRate(s, Date.now());
+  s.sendTimes.push(Date.now());
+  const run = async () => {
+    const wait = s.lastSendAt + LIMITS.minGapMs - Date.now();
+    if (wait > 0) await delay(wait);
+    const sock = s.sock;
+    if (!sock || s.status !== 'connected') throw new CrmError(503, 'O WhatsApp por QR code caiu no meio do envio. Tente de novo.');
+    try { await sock.sendPresenceUpdate('recording', jid); } catch { /* opcional */ }
+    await delay(600);
+    try { await sock.sendPresenceUpdate('paused', jid); } catch { /* opcional */ }
+    const B = await baileysLoader();
+    const messageId = B.generateMessageIDV2 ? B.generateMessageIDV2(sock.user && sock.user.id) : undefined;
+    if (messageId) s.pendingIds.add(messageId);
+    let sent;
+    try {
+      sent = await sock.sendMessage(jid, {
+        audio: buffer,
+        mimetype: mime || 'audio/ogg; codecs=opus',
+        ptt: !!ptt,
+      }, messageId ? { messageId } : undefined);
+    } catch (err) {
+      if (messageId) s.pendingIds.delete(messageId);
+      console.warn('WhatsApp QR: envio de áudio falhou:', err && err.message);
+      throw new CrmError(502, 'O WhatsApp não aceitou o áudio agora. Tente de novo.');
+    } finally {
+      s.lastSendAt = Date.now();
+    }
+    const waId = (sent && sent.key && sent.key.id) || messageId || null;
+    if (waId) {
+      s.pendingIds.add(waId);
+      s.sent.set(waId, sent && sent.message ? sent.message : { audioMessage: { ptt: !!ptt } });
+      if (s.sent.size > 500) s.sent.delete(s.sent.keys().next().value);
+      if (s.pendingIds.size > 500) s.pendingIds.delete(s.pendingIds.values().next().value);
+    }
+    return { waId: waId ? `qr:${waId}` : null };
+  };
+  const p = s.sendChain.then(run, run);
+  s.sendChain = p.catch(() => {});
+  return p;
+}
+
+async function downloadAudio(clientId, media) {
+  const id = safeId(clientId);
+  const s = sessions.get(id);
+  if (!s || !s.sock || s.status !== 'connected') return null;
+  const waMsg = waMessageFromMedia(media);
+  if (!waMsg) return null;
+  const sock = s.sock;
+  try {
+    if (typeof sock.downloadMediaMessage === 'function') {
+      const buf = await sock.downloadMediaMessage(waMsg, 'buffer', {});
+      return Buffer.isBuffer(buf) ? buf : (buf ? Buffer.from(buf) : null);
+    }
+    const B = await baileysLoader();
+    if (typeof B.downloadMediaMessage === 'function') {
+      const buf = await B.downloadMediaMessage(waMsg, 'buffer', {}, {
+        logger: quietLogger,
+        reuploadRequest: sock.updateMediaMessage ? sock.updateMediaMessage.bind(sock) : undefined,
+      });
+      return Buffer.isBuffer(buf) ? buf : (buf ? Buffer.from(buf) : null);
+    }
+  } catch (err) {
+    console.warn('WhatsApp QR: download de áudio falhou:', err && err.message);
+  }
+  return null;
+}
+
+async function profilePictureUrl(clientId, target) {
+  const id = safeId(clientId);
+  const s = sessions.get(id);
+  if (!s || !s.sock || s.status !== 'connected') return null;
+  let jid;
+  try { jid = jidOfTarget(target); } catch { return null; }
+  try {
+    const url = await s.sock.profilePictureUrl(jid, 'image', 4000);
+    return url || null;
+  } catch {
+    return null;
+  }
+}
+
 // Na subida do servidor: reabre as sessões salvas de quem está no modo QR.
 async function restoreAll() {
   let entries = [];
@@ -809,9 +978,11 @@ async function restoreAll() {
 }
 
 module.exports = {
-  start, stop, logout, getStatus, sendText, restoreAll, persistConnected: markConnected, LIMITS,
+  start, stop, logout, getStatus, sendText, sendAudio, restoreAll, persistConnected: markConnected, LIMITS,
+  downloadAudio, profilePictureUrl,
   // Para os testes.
   _textOfBaileys: textOfBaileys,
+  _mediaOfBaileys: mediaOfBaileys,
   _phoneFromJid: phoneFromJid,
   _shouldSyncHistoryMessage: shouldSyncHistoryMessage,
   _pickHistoryBatch: pickHistoryBatch,
