@@ -67,6 +67,8 @@ module.exports = {
     esConfigId: process.env.WHATSAPP_ES_CONFIG_ID || '',
     // WhatsApp por QR code (não oficial): pasta da sessão, fora do deploy. Padrão ~/sid-data/whatsapp-qr.
     qrDir: process.env.WHATSAPP_QR_DIR || '',
+    // Áudio e fotos do CRM. Padrão: pasta irmã de WHATSAPP_QR_DIR ( ~/sid-data/crm-media ).
+    mediaDir: process.env.CRM_MEDIA_DIR || '',
   },
 
   // Módulo Campanhas (criar campanhas na Meta/Google a partir do sistema).

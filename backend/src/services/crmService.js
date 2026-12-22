@@ -871,6 +871,7 @@ async function listContacts(clientId) {
       conversationId: conv ? conv.id : null,
       lastConversationAt: conv ? conv.lastAt : null,
       origin: attribution.present(c.attribution, catalog),
+      avatar: true,
     };
   });
 }

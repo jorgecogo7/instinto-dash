@@ -119,6 +119,25 @@ function buildRouter(resolve, { admin }) {
   router.post('/conversations/:convId/messages', wrap(async (req, res) => {
     res.status(201).json(await wa.sendMessage(cid(req), req.params.convId, req.body && req.body.text, req.crmActor));
   }));
+  router.post('/conversations/:convId/audio', wrap(async (req, res) => {
+    const buf = Buffer.isBuffer(req.body) ? req.body : null;
+    const mime = String(req.headers['content-type'] || '').split(';')[0].trim();
+    res.status(201).json(await wa.sendAudioMessage(cid(req), req.params.convId, buf, mime, req.crmActor));
+  }));
+  router.get('/conversations/:convId/messages/:msgId/media', wrap(async (req, res) => {
+    const file = await wa.getMessageMedia(cid(req), req.params.convId, req.params.msgId);
+    res.setHeader('Content-Type', file.mime || 'audio/ogg');
+    res.setHeader('Cache-Control', 'private, max-age=120');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(file.body);
+  }));
+  router.get('/contacts/:contactId/avatar', wrap(async (req, res) => {
+    const file = await wa.getContactAvatar(cid(req), req.params.contactId);
+    res.setHeader('Content-Type', file.mime || 'image/jpeg');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(file.body);
+  }));
 
   /* ---- Modelos de mensagem do WhatsApp (whatsapp_business_management) ---- */
   router.get('/templates', wrap(async (req, res) => res.json({ templates: await waTemplates.listTemplates(cid(req)), mock: wa.isMock() })));

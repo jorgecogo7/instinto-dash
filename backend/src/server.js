@@ -70,6 +70,14 @@ app.use((req, res, next) => {
   if ((req.originalUrl || '').startsWith('/api/whatsapp/')) return whatsappJson(req, res, next);
   next();
 });
+// Áudio gravado no CRM (Conversas) chega em bytes, até 3 MB. O login vem
+// antes de ler o corpo: admin em /api/crm/, cliente em /api/client/crm/.
+const audioRaw = express.raw({ type: () => true, limit: '3mb' });
+app.use((req, res, next) => {
+  if (req.method !== 'POST' || !/\/conversations\/[^/]+\/audio\/?$/.test(req.path)) return next();
+  const gate = req.path.startsWith('/api/client/') ? require('./middleware/clientAuth').requireClientAuth : requireAdminAuth;
+  return Promise.resolve(gate(req, res, () => audioRaw(req, res, next))).catch(next);
+});
 app.use(express.json({ limit: '100kb', verify: (req, res, buf) => {
   const url = req.originalUrl || '';
   if (url.startsWith('/api/meta/webhook')) req.rawBody = buf;
@@ -159,7 +167,7 @@ app.post('/api/sync', requireAdminAuth, async (req, res) => {
   }
 });
 
-const RELEASE = '2026-12-21-whatsapp-qr-historico';
+const RELEASE = '2026-12-22-crm-audio-avatars';
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',

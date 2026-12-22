@@ -47,6 +47,8 @@ function installMemory() {
     return true;
   };
   crmStore.listMessages = async (c) => db.messages.filter((m) => m.clientId === c).map(clone);
+  crmStore.getMessage = async (c, id) => clone(db.messages.find((m) => m.clientId === c && m.id === id)) || null;
+  crmStore.saveMessage = async (c, msg) => { const i = db.messages.findIndex((x) => x.id === msg.id); if (i >= 0) db.messages[i] = clone({ ...msg, clientId: c }); return msg; };
   crmStore.updateMessageStatusByWaId = async () => false;
   crmStore.clientIdForPhoneNumber = async (id) => db.numbers.get(String(id)) || null;
   crmStore.setPhoneNumber = async (c, id) => {
